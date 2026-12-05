@@ -35,9 +35,12 @@ import ocr_click as core
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 USED_PATH = core._used_path(core.DEFAULT_NAMES)
 CREATED_PATH = os.path.join(APP_DIR, "accounts_created.txt")
+TAKEN_PATH = core._taken_path(core.DEFAULT_NAMES)  # names_taken.txt: tên đã tồn tại
 
 # Bước "bấm Create Account dưới cùng": qua được bước này là tài khoản đã được tạo.
 CREATE_STEP = core.DEFAULT_FLOW.index(("click", "Create Account#-1"))
+# Bước gõ username: tên bị báo đã tồn tại thì tên kế tiếp chạy tiếp từ bước này (form vẫn mở).
+TYPE_STEP = next(i for i, s in enumerate(core.DEFAULT_FLOW) if s[0] == "type")
 
 C = dict(bg="#0e1016", card="#161922", field="#1d212c", border="#272c39", hover="#232838",
          text="#e7e9f0", muted="#8a91a6", accent="#7c8cff", accent2="#9aa6ff",
@@ -58,14 +61,31 @@ def step_text(step):
 
 # ---------------------------------------------------------------- tên tài khoản
 def used_names():
-    if not os.path.exists(USED_PATH):
-        return set()
-    with open(USED_PATH, encoding="utf-8") as f:
-        return {l.strip().lower() for l in f if l.strip()}
+    """Tên đã dùng (names_used.txt) và tên đã tồn tại (names_taken.txt), viết thường."""
+    names = set()
+    for path in (USED_PATH, TAKEN_PATH):
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                names |= {l.strip().lower() for l in f if l.strip()}
+    return names
+
+
+def name_maker(prefix, digits, after):
+    """Hàm sinh tên tăng dần kế tiếp (sau số `after`), bỏ qua tên đã dùng/đã tồn tại."""
+    counter = [after]
+
+    def make():
+        used = used_names()
+        while True:
+            counter[0] += 1
+            name = f"{prefix}{str(counter[0]).zfill(digits)}"
+            if name.lower() not in used:
+                return name
+    return make
 
 
 def suggest_start(prefix):
-    """Số tiếp theo sau số lớn nhất đã dùng với tiền tố này (trong names_used.txt)."""
+    """Số tiếp theo sau số lớn nhất đã dùng/đã tồn tại với tiền tố này."""
     best = 0
     for name in used_names():
         if prefix and name.startswith(prefix.lower()):
@@ -122,17 +142,20 @@ class RunWorker(QThread):
     log = Signal(str)
     step = Signal(int, int, str)
     account_started = Signal(int)          # số dòng trong bảng
-    account_finished = Signal(int, str)    # dòng, "ok" | "created" | "fail" | "stopped"
+    account_finished = Signal(int, str)    # dòng, "ok" | "created" | "fail" | "stopped" | "taken"
+    account_added = Signal(str)            # tên mới thêm vào cuối bảng (thay cho tên đã tồn tại)
     done = Signal(str, int, int)           # kết quả, dòng dừng lại, bước dừng lại (-1: không có)
 
     def __init__(self, accounts, password, timeout, delay, stop_on_error, auto_retry,
-                 offset=0, start_at=0):
+                 offset=0, start_at=0, make_name=None):
         """`accounts`: các tên cần chạy; tên đầu tiên ứng với dòng `offset` trong bảng và
-        chạy từ bước `start_at` (để chạy tiếp sau lỗi)."""
+        chạy từ bước `start_at` (để chạy tiếp sau lỗi). `make_name()`: sinh thêm tên mới khi
+        một tên bị báo đã tồn tại (chế độ tăng dần), để vẫn đủ số tài khoản."""
         super().__init__()
-        self.accounts, self.password = accounts, password
+        self.accounts, self.password = list(accounts), password
         self.timeout, self.delay, self.stop_on_error = timeout, delay, stop_on_error
         self.auto_retry, self.offset, self.start_at = auto_retry, offset, start_at
+        self.make_name = make_name
         self._created = False
         self._name = None
 
@@ -147,10 +170,14 @@ class RunWorker(QThread):
     def run(self):
         core.CONTROL.reset()
         result, last_row, last_step = "finished", -1, -1
+        next_start = self.start_at
         try:
-            for k, name in enumerate(self.accounts):
+            k = -1
+            while k + 1 < len(self.accounts):
+                k += 1
+                name = self.accounts[k]
                 row = self.offset + k
-                start = self.start_at if k == 0 else 0
+                start, next_start = next_start, 0
                 core.CONTROL.check()
                 # Chạy tiếp từ sau bước tạo tài khoản: tài khoản này đã được tạo và ghi lại rồi.
                 self._name, self._created = name, start > CREATE_STEP
@@ -173,11 +200,28 @@ class RunWorker(QThread):
                         self.log.emit(f"Lỗi: {e}")
                         ok = False
                         info.setdefault("failed_step", info.get("current_step", start))
-                    if ok or attempts >= self.auto_retry or "failed_step" not in info:
+                    if (ok or "name_taken" in info or attempts >= self.auto_retry
+                            or "failed_step" not in info):
                         break
                     attempts += 1
                     start = info["failed_step"]
                     self.log.emit(f"↻ Thử lại bước {start + 1} (lần {attempts}/{self.auto_retry})")
+                if "name_taken" in info:
+                    # Tên đã tồn tại: ghi lại, rồi tên kế tiếp gõ đè vào form đang mở.
+                    append_line(TAKEN_PATH, name)
+                    self.account_finished.emit(row, "taken")
+                    self.log.emit(f"Ghi '{name}' vào {os.path.basename(TAKEN_PATH)} (đã tồn tại).")
+                    if self.make_name:
+                        extra = self.make_name()
+                        self.accounts.append(extra)
+                        self.account_added.emit(extra)
+                    if k + 1 < len(self.accounts):
+                        self.log.emit(f"→ Đổi sang tên kế tiếp: {self.accounts[k + 1]}")
+                        next_start = info["failed_step"]
+                        continue
+                    self.log.emit("Không còn tên nào để thử.")
+                    result = "error"
+                    break
                 status = "ok" if ok else ("created" if self._created else "fail")
                 self.account_finished.emit(row, status)
                 if not ok:
@@ -746,6 +790,7 @@ class MainWindow(QMainWindow):
             "created": ("fa6s.triangle-exclamation", C["amber"], "Đã tạo, chưa thoát"),
             "fail": ("fa6s.circle-xmark", C["red"], "Lỗi"),
             "stopped": ("fa6s.circle-stop", C["muted"], "Đã dừng"),
+            "taken": ("fa6s.user-xmark", C["amber"], "Tên đã tồn tại"),
         }[status]
         item = QTableWidgetItem(qta.icon(icon, color=color), f" {text}")
         item.setForeground(QColor(color if status != "wait" else C["muted"]))
@@ -808,7 +853,9 @@ class MainWindow(QMainWindow):
         done = sum(1 for s in self.results.values() if s == "ok")
         made = sum(1 for s in self.results.values() if s == "created")
         fail = sum(1 for s in self.results.values() if s == "fail")
-        self.stats.setText(f"✔ {done}   ⚠ {made}   ✖ {fail}")
+        taken = sum(1 for s in self.results.values() if s == "taken")
+        self.stats.setText(f"✔ {done}   ⚠ {made}   ✖ {fail}"
+                           + (f"   ⊘ {taken} tên đã tồn tại" if taken else ""))
 
     # ------------------------------------------------------------ điều khiển
     def on_hotkey(self, hid):
@@ -853,10 +900,21 @@ class MainWindow(QMainWindow):
         self.started_at = time.time()
         self.clock.start()
         self._tick()
+        make_name = None
+        if self.mode_group.checkedId() == 0 and self.accounts:
+            # Tăng dần: tên đã tồn tại thì sinh thêm tên sau số lớn nhất trong bảng.
+            prefix, nums = self.prefix.text().strip(), []
+            for n in self.accounts:
+                if n.lower().startswith(prefix.lower()) and n[len(prefix):].isdigit():
+                    nums.append(int(n[len(prefix):]))
+            if prefix and nums:
+                make_name = name_maker(prefix, self.digits.value(), max(nums))
         self.worker = RunWorker(names, self.password.text(), self.timeout.value(),
                                 self.delay.value(), self.stop_on_error.isChecked(),
-                                self.auto_retry.value(), offset=offset, start_at=start_at)
+                                self.auto_retry.value(), offset=offset, start_at=start_at,
+                                make_name=make_name)
         self.worker.log.connect(self.log)
+        self.worker.account_added.connect(self.on_account_added)
         self.worker.step.connect(self.on_step)
         self.worker.account_started.connect(self.on_account_started)
         self.worker.account_finished.connect(self.on_account_finished)
@@ -893,6 +951,17 @@ class MainWindow(QMainWindow):
         self.acc_label.setText(f"{i + 1} / {len(self.accounts)}")
         self._set_row_status(i, "run")
         self.table.scrollToItem(self.table.item(i, 1))
+
+    def on_account_added(self, name):
+        """Thêm tên mới vào cuối bảng (thay cho một tên đã tồn tại)."""
+        self.accounts.append(name)
+        row = len(self.accounts) - 1
+        self.table.setRowCount(row + 1)
+        self.table.setItem(row, 0, QTableWidgetItem(str(row + 1)))
+        self.table.setItem(row, 1, QTableWidgetItem(name))
+        self._set_row_status(row, "wait")
+        self.acc_bar.setRange(0, len(self.accounts))
+        self.acc_label.setText(f"{len(self.results)} / {len(self.accounts)}")
 
     def on_account_finished(self, i, status):
         self.results[i] = status

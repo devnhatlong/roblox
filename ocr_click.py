@@ -930,6 +930,7 @@ def next_name(path):
     if os.path.exists(_used_path(path)):
         with open(_used_path(path), encoding="utf-8") as f:
             used = {l.strip().lower() for l in f if l.strip()}
+    used |= taken_names(path)
     with open(path, encoding="utf-8") as f:
         for line in f:
             name = line.strip()
@@ -984,20 +985,89 @@ def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=N
     return False
 
 
+# Chữ Roblox hiện dưới ô Username khi tên không dùng được (đã có người dùng, không hợp lệ...).
+USERNAME_ERRORS = ["There are errors with the username", "This username is already in use",
+                   "Username not appropriate", "Username is already in use"]
+# Sau khi gõ tên, chờ bấy nhiêu giây để Roblox kiểm tra tên rồi mới đọc lỗi.
+NAME_CHECK_WAIT = 3.0
+
+
+def username_rejected(log=print, state=None):
+    """Sau khi gõ tên: chờ tối đa NAME_CHECK_WAIT giây xem Roblox có báo lỗi tên không.
+    Lỗi phải còn ở lần đọc cuối (lỗi cũ của tên trước có thể còn hiện thoáng qua).
+    Trả về chữ lỗi đọc được, hoặc None nếu tên dùng được."""
+    hwnd = _target_window(state or {})
+    if not hwnd:
+        return None
+    _sleep(1.0)
+    deadline = _now() + NAME_CHECK_WAIT - 1.0
+    seen_since = None
+    while True:
+        try:
+            lines = read_lines(capture_window(hwnd))
+        except RuntimeError:
+            lines = []
+        err = next((e for e in USERNAME_ERRORS if find_text(lines, e)), None)
+        if err:
+            seen_since = seen_since or _now()
+            if _now() - seen_since >= 0.8:  # lỗi hiện liên tục: chắc chắn là lỗi của tên này
+                return err
+        else:
+            seen_since = None
+        if _now() >= deadline:
+            return err
+        _sleep(WAIT_POLL)
+
+
+def _taken_path(path):
+    root, ext = os.path.splitext(path)
+    return f"{root}_taken{ext}"
+
+
+def taken_names(path=DEFAULT_NAMES):
+    """Các tên đã ghi là tồn tại/không dùng được (file *_taken.txt), viết thường."""
+    if not os.path.exists(_taken_path(path)):
+        return set()
+    with open(_taken_path(path), encoding="utf-8") as f:
+        return {l.strip().lower() for l in f if l.strip()}
+
+
+def mark_name_taken(path, name):
+    """Ghi `name` vào file *_taken.txt (tên đã tồn tại) và xoá khỏi file danh sách nếu có."""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            names = [l.strip() for l in f if l.strip()]
+        kept = [n for n in names if n.lower() != name.lower()]
+        if len(kept) != len(names):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("".join(n + "\n" for n in kept))
+    with open(_taken_path(path), "a", encoding="utf-8") as f:
+        f.write(name + "\n")
+
+
 def ocr_type_next_name(text, names_path=DEFAULT_NAMES, timeout=30, log=print, dry_run=False,
                        state=None):
-    """Gõ tên tiếp theo trong file `names_path` vào ô có chữ `text`.
-    Gõ xong thì chuyển tên đó sang file *_used.txt và nhớ vào state["last_name"]."""
-    name = next_name(names_path)
-    if not name:
-        log(f"Hết tên trong {names_path}.")
-        return False
-    ok = ocr_find_and_type(text, name, timeout, log, dry_run, state)
-    if ok and not dry_run:
-        mark_name_used(names_path, name)
-        if state is not None:
-            state["last_name"] = name
-    return ok
+    """Gõ tên tiếp theo trong file `names_path` vào ô có chữ `text`. Nếu Roblox báo lỗi tên
+    (vd đã tồn tại) thì ghi tên đó vào *_taken.txt rồi gõ tên kế tiếp.
+    Gõ được thì chuyển tên đó sang file *_used.txt và nhớ vào state["last_name"]."""
+    while True:
+        name = next_name(names_path)
+        if not name:
+            log(f"Hết tên trong {names_path}.")
+            return False
+        ok = ocr_find_and_type(text, name, timeout, log, dry_run, state)
+        if not ok or dry_run:
+            return ok
+        err = username_rejected(log, state)
+        if not err:
+            break
+        mark_name_taken(names_path, name)
+        log(f"✖ Tên '{name}' không dùng được ({err}): đã ghi vào "
+            f"{os.path.basename(_taken_path(names_path))}, thử tên kế tiếp.")
+    mark_name_used(names_path, name)
+    if state is not None:
+        state["last_name"] = name
+    return True
 
 
 def last_used_name(names_path=DEFAULT_NAMES):
@@ -1167,7 +1237,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
     `password`: mật khẩu (bỏ trống: PASSWORD). `on_step(i, n, step)`: gọi khi bắt đầu mỗi bước.
     `start_at`: bắt đầu từ bước thứ mấy (đếm từ 0) để chạy tiếp sau lỗi; các bước trước đó
     được bỏ qua (bỏ qua bước mở web thì dùng cửa sổ trình duyệt Roblox đang mở).
-    `info`: dict, được ghi info["failed_step"] = bước bị lỗi (đếm từ 0).
+    `info`: dict, được ghi info["failed_step"] = bước bị lỗi (đếm từ 0); nếu lỗi vì Roblox
+    báo tên `username` không dùng được thì có thêm info["name_taken"] = tên đó.
     Tạm dừng/dừng qua CONTROL; khi dừng thì ném StopRequested.
     Trả về True nếu mọi bước đều xong."""
     steps = [("click", s) if isinstance(s, str) else tuple(s) for s in steps]
@@ -1201,6 +1272,12 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
         elif step[0] == "type":
             if username:
                 ok = ocr_find_and_type(step[1], username, timeout, log, dry_run, state)
+                err = ok and not dry_run and username_rejected(log, state)
+                if err:
+                    # Tên do người gọi đưa vào: báo lại để người gọi đổi sang tên khác.
+                    log(f"✖ Tên '{username}' không dùng được ({err}).")
+                    info["name_taken"] = username
+                    ok = False
             else:
                 ok = ocr_type_next_name(step[1], names_path, timeout, log, dry_run, state)
         elif step[0] == "try":

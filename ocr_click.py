@@ -26,6 +26,13 @@ Cách dùng:
     python ocr_click.py --text More --scroll-down ":Log Out" --text "Log Out" --text "Log Out#-1"
                                                # bấm More, lăn xuống tới khi thấy Log Out, bấm,
                                                # rồi bấm nút Log Out dưới cùng trong hộp xác nhận
+    python ocr_click.py ... --done-if "Create Account" --open-url "https://www.roblox.com/my/account#!/security"
+        --type-username "Username, email, or phone#-1" --password "Password#2" --text "Sign in#-1"
+                                               # thoát được thì dừng; không thì đăng nhập trên web
+    python ocr_click.py ... --scroll-down "Search:Log Out of All Other Sessions"
+        --text "Log Out of All Other Sessions" --text "Log Out" --click-rightmost Search
+        --text Logout --text "Accept Risk of Losing Account and Log Out"
+                                               # ... đăng xuất mọi thiết bị rồi đăng xuất trên web
     python ocr_click.py --list                 # chỉ in ra các chữ đọc được, không bấm
 """
 import argparse
@@ -70,6 +77,7 @@ user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.IsWindowVisible.argtypes = [wintypes.HWND]
 user32.IsIconic.argtypes = [wintypes.HWND]
+user32.IsWindow.argtypes = [wintypes.HWND]
 user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
 user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
 user32.GetDC.argtypes = [wintypes.HWND]
@@ -308,6 +316,40 @@ def find_text_box(lines, target):
     return None
 
 
+def find_rightmost_icon(img, box, dark=170, margin=20, gap=4):
+    """Tìm biểu tượng (cụm điểm tối) nằm ngoài cùng bên phải, cùng hàng với dòng chữ `box`
+    (x, y, w, h), vd bánh răng trên thanh đầu trang cùng hàng với ô "Search".
+    Bỏ qua `margin` điểm ảnh sát mép phải (thanh cuộn của trình duyệt).
+    Trả về tâm (x, y) theo tọa độ ảnh, hoặc None."""
+    gray = img.convert("L")
+    px = gray.load()
+    W, H = gray.size
+    x, y, w, h = box
+    y0, y1 = max(int(y - 1.5 * h), 0), min(int(y + 2.5 * h), H)
+
+    def col_dark(cx):
+        return any(px[cx, yy] < dark for yy in range(y0, y1))
+
+    stop = int(x + w)
+    cx = W - 1 - margin
+    while cx > stop and not col_dark(cx):
+        cx -= 1
+    if cx <= stop:
+        return None
+    right = left = cx
+    blank = 0
+    while cx > stop:
+        if col_dark(cx):
+            left, blank = cx, 0
+        else:
+            blank += 1
+            if blank > gap:
+                break
+        cx -= 1
+    ys = [yy for xx in range(left, right + 1) for yy in range(y0, y1) if px[xx, yy] < dark]
+    return (left + right) // 2, (min(ys) + max(ys)) // 2
+
+
 def find_close_button(img, box, bright=200, dark=120):
     """Tìm dấu X ở góc trên-phải của hộp thoại nền sáng có chứa dòng chữ `box` (x, y, w, h).
     Dò mép trái/phải/trên của hộp thoại từ dòng chữ, rồi lấy tâm các điểm tối ở góc
@@ -499,6 +541,14 @@ def click_foreground(hwnd, x, y, then=None):
 
 
 # ---------------------------------------------------------------- quy trình chính
+def _target_window(state):
+    """Cửa sổ đang làm việc: trình duyệt nếu đã mở bằng --open-url, không thì Roblox."""
+    hwnd = state.get("window") if state else None
+    if hwnd and user32.IsWindow(hwnd):
+        return hwnd
+    return find_roblox_window()
+
+
 def wait_for_text(text, timeout, log=print, state=None):
     """Chờ tối đa `timeout` giây cho chữ `text` xuất hiện trong cửa sổ Roblox.
     Nếu Roblox đang thu nhỏ thì khôi phục (không lấy focus) và ghi state["restored"] = True.
@@ -509,7 +559,7 @@ def wait_for_text(text, timeout, log=print, state=None):
     warned_blank = False
     hwnd = None
     while time.time() < deadline:
-        hwnd = find_roblox_window()
+        hwnd = _target_window(state)
         if not hwnd:
             log("Chưa thấy cửa sổ Roblox...")
             time.sleep(1)
@@ -541,9 +591,11 @@ def wait_for_text(text, timeout, log=print, state=None):
     return hwnd, None, None
 
 
-def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=False, state=None):
-    """Chờ chữ `text` xuất hiện trong cửa sổ Roblox rồi bấm.
-    Trả về True nếu đã bấm (hoặc đã thấy, khi dry_run)."""
+def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=False, state=None,
+                       retries=3):
+    """Chờ chữ `text` xuất hiện trong cửa sổ Roblox rồi bấm; màn hình không đổi thì bấm lại,
+    tổng cộng tối đa `retries` lần. Trả về True nếu đã bấm và màn hình đổi
+    (hoặc đã thấy chữ, khi dry_run)."""
     hwnd, img, pos = wait_for_text(text, timeout, log, state)
     if not pos:
         return False
@@ -552,7 +604,7 @@ def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=F
     # Bấm rồi chụp lại màn hình. Coi là bấm được nếu chữ biến mất/đổi chỗ, hoặc
     # màn hình đổi rõ rệt (vd mở danh sách chọn ngày mà chữ "Date" vẫn nằm yên).
     # Nếu không đổi gì (vd cú bấm đầu chỉ làm Roblox nhận focus) -> bấm lại.
-    for attempt in range(1, 4):
+    for attempt in range(1, retries + 1):
         if mode == "background":
             click_background(hwnd, *pos)
         else:
@@ -568,8 +620,9 @@ def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=F
         if moved or screen_changed(img, after_img):
             log(f"Đã bấm '{text}' ({mode}), màn hình đã đổi.")
             return True
-        log(f"Lần {attempt}: màn hình chưa đổi, bấm lại...")
-    log(f"Đã bấm '{text}' 3 lần nhưng màn hình không đổi.")
+        if attempt < retries:
+            log(f"Lần {attempt}: màn hình chưa đổi, bấm lại...")
+    log(f"Đã bấm '{text}' {retries} lần nhưng màn hình không đổi.")
     return False
 
 
@@ -591,7 +644,7 @@ def ocr_scroll_to(anchor, target, timeout=30, log=print, dry_run=False, state=No
         if not pos:
             return False
     else:
-        hwnd = find_roblox_window()
+        hwnd = _target_window(state)
         if not hwnd:
             log("Không thấy cửa sổ Roblox.")
             return False
@@ -753,7 +806,7 @@ def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=N
 def ocr_type_next_name(text, names_path=DEFAULT_NAMES, timeout=30, log=print, dry_run=False,
                        state=None):
     """Gõ tên tiếp theo trong file `names_path` vào ô có chữ `text`.
-    Gõ xong thì chuyển tên đó sang file *_used.txt."""
+    Gõ xong thì chuyển tên đó sang file *_used.txt và nhớ vào state["last_name"]."""
     name = next_name(names_path)
     if not name:
         log(f"Hết tên trong {names_path}.")
@@ -761,7 +814,145 @@ def ocr_type_next_name(text, names_path=DEFAULT_NAMES, timeout=30, log=print, dr
     ok = ocr_find_and_type(text, name, timeout, log, dry_run, state)
     if ok and not dry_run:
         mark_name_used(names_path, name)
+        if state is not None:
+            state["last_name"] = name
     return ok
+
+
+def last_used_name(names_path=DEFAULT_NAMES):
+    """Tên cuối cùng trong file *_used.txt (tài khoản vừa tạo gần nhất), hoặc None."""
+    path = _used_path(names_path)
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        names = [l.strip() for l in f if l.strip()]
+    return names[-1] if names else None
+
+
+def ocr_type_username(text, names_path=DEFAULT_NAMES, timeout=30, log=print, dry_run=False,
+                      state=None):
+    """Gõ tên tài khoản vừa tạo (trong lần chạy này, hoặc tên cuối trong *_used.txt)
+    vào ô có chữ `text`."""
+    name = (state or {}).get("last_name") or last_used_name(names_path)
+    if not name:
+        log("Không biết tên tài khoản vừa tạo (names_used.txt trống).")
+        return False
+    return ocr_find_and_type(text, name, timeout, log, dry_run, state)
+
+
+# Tiến trình của các trình duyệt hay gặp (để nhận ra cửa sổ trình duyệt sau --open-url).
+BROWSER_PROCESSES = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
+                     "opera_gx.exe", "browser.exe", "coccoc.exe", "vivaldi.exe"}
+
+
+def _browser_windows():
+    """Các cửa sổ trình duyệt đang hiện: list (hwnd, tiêu đề)."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            title = _window_title(hwnd)
+            if title and _process_name(pid.value) in BROWSER_PROCESSES:
+                found.append((hwnd, title))
+        return True
+
+    user32.EnumWindows(cb, 0)
+    return found
+
+
+def open_url(url, log=print, dry_run=False, state=None, wait=30, title_hint="roblox"):
+    """Mở `url` bằng trình duyệt mặc định rồi chờ cửa sổ trình duyệt có tiêu đề chứa
+    `title_hint` (ưu tiên cửa sổ đang ở trước). Từ đây về sau các bước làm việc trên cửa sổ
+    đó (state["window"]) thay vì Roblox. Trả về True nếu thấy cửa sổ."""
+    import webbrowser
+
+    if dry_run:
+        log(f"Sẽ mở {url}.")
+        return True
+    log(f"Mở {url} ...")
+    webbrowser.open(url)
+    # Trình duyệt mở link ở cửa sổ nó đưa lên trước: chờ cửa sổ đang ở trước có tiêu đề
+    # khớp (trang đã tải). Hết giờ mới lấy tạm một cửa sổ trình duyệt khác có tiêu đề khớp.
+    deadline = time.time() + wait
+    hwnd = None
+    while time.time() < deadline:
+        time.sleep(0.5)
+        fg = user32.GetForegroundWindow()
+        matches = {h: t for h, t in _browser_windows() if title_hint in t.lower()}
+        if fg in matches:
+            hwnd = fg
+            break
+    else:
+        matches = {h: t for h, t in _browser_windows() if title_hint in t.lower()}
+        hwnd = next(iter(matches), None)
+    if not hwnd:
+        log(f"Không thấy cửa sổ trình duyệt nào có tiêu đề chứa '{title_hint}'.")
+        return False
+    if state is not None:
+        state["window"] = hwnd
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+    bring_to_front(hwnd)
+    log(f"Đã mở trình duyệt: {_window_title(hwnd)}")
+    time.sleep(3)  # chờ trang tải
+    return True
+
+
+VK_TAB = 0x09
+
+
+def press_tab_and_type(value, log=print, dry_run=False, state=None, secret=False):
+    """Nhấn Tab để sang ô kế tiếp (vd từ ô username sang ô mật khẩu) rồi gõ `value`.
+    Dùng ngay sau bước gõ vào ô trước đó, khi trình duyệt vẫn đang có focus ở ô đó."""
+    shown = "*" * len(value) if secret else value
+    if dry_run:
+        log(f"Sẽ nhấn Tab rồi gõ '{shown}'.")
+        return True
+    hwnd = _target_window(state or {})
+    if hwnd and user32.GetForegroundWindow() != hwnd:
+        bring_to_front(hwnd)
+        time.sleep(0.3)
+    _send_key(VK_TAB)
+    _send_key(VK_TAB, flags=KEYEVENTF_KEYUP)
+    time.sleep(0.3)
+    select_all()
+    time.sleep(0.05)
+    type_text(value)
+    log(f"Đã nhấn Tab và gõ '{shown}'.")
+    return True
+
+
+def ocr_click_rightmost(text, timeout=30, log=print, dry_run=False, state=None):
+    """Bấm biểu tượng ngoài cùng bên phải cùng hàng với chữ `text` (vd bánh răng trên thanh
+    đầu trang, lấy mốc là ô "Search"). Trả về True nếu đã bấm và màn hình đổi."""
+    hwnd, img, pos = wait_for_text(text, timeout, log, state)
+    if not pos:
+        return False
+    for attempt in range(1, 4):
+        icon = find_rightmost_icon(img, find_text_box(read_lines(img), text))
+        if not icon:
+            log(f"Không thấy biểu tượng nào bên phải '{text}'.")
+            return False
+        log(f"Biểu tượng ngoài cùng bên phải ở ({icon[0]}, {icon[1]}).")
+        if dry_run:
+            return True
+        click_foreground(hwnd, *icon)
+        time.sleep(1.0)
+        after = capture_window(hwnd)
+        # Ngưỡng thấp: menu nền trắng hiện trên trang nền trắng chỉ làm đổi ít điểm ảnh (chữ).
+        if screen_changed(img, after, threshold=0.0005):
+            log("Đã bấm, màn hình đã đổi.")
+            return True
+        img = after
+        log(f"Lần {attempt}: màn hình chưa đổi, bấm lại...")
+    return False
+
+
+# Bước --done-if chờ bấy nhiêu giây để xem đã thoát được tài khoản chưa.
+DONE_WAIT = 15
 
 
 def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
@@ -772,6 +963,14 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
        ("type", chữ)           bấm vào ô có chữ đó rồi gõ tên tiếp theo trong `names_path`
        ("password", chữ)       bấm vào ô có chữ đó rồi gõ PASSWORD
        ("close", chữ)          nếu có popup chứa chữ đó thì bấm dấu X để đóng
+       ("try", chữ)            bấm chữ đó 1 lần, không được cũng chạy tiếp
+       ("done_if", chữ)        thấy chữ đó (trong DONE_WAIT giây) thì dừng, coi như xong;
+                               bước "try" ngay trước không có tác dụng thì chạy tiếp ngay
+       ("open_url", url)       mở url bằng trình duyệt; các bước sau làm trên trình duyệt
+       ("type_username", chữ)  bấm vào ô có chữ đó rồi gõ tên tài khoản vừa tạo
+       ("click_rightmost", chữ) bấm biểu tượng ngoài cùng bên phải cùng hàng với chữ đó
+       ("password_tab",)       nhấn Tab sang ô kế tiếp rồi gõ PASSWORD
+       ("roblox",)             quay lại làm việc trên cửa sổ Roblox
     Nếu Roblox lúc đầu bị thu nhỏ thì thu nhỏ lại khi xong, trừ khi bước cuối là lăn
     (lúc đó Roblox và chuột được để nguyên để bấm tiếp bằng tay).
     Trả về True nếu mọi bước đều xong."""
@@ -787,6 +986,41 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                                notches=FAST_SCROLL_NOTCHES if down else 1)
         elif step[0] == "type":
             ok = ocr_type_next_name(step[1], names_path, timeout, log, dry_run, state)
+        elif step[0] == "try":
+            worked = ocr_find_and_click(step[1], timeout, mode, log, dry_run, state, retries=1)
+            state["last_try_failed"] = not worked
+            if not worked:
+                log(f"Bấm '{step[1]}' không có tác dụng, chạy tiếp.")
+            ok = True
+        elif step[0] == "done_if":
+            if state.pop("last_try_failed", False):
+                log("Bước trước không có tác dụng: chưa xong, chạy tiếp ngay.")
+                ok = True
+                continue
+            _, _, pos = wait_for_text(step[1], DONE_WAIT, log, state)
+            if pos:
+                log(f"Thấy '{step[1]}': đã xong, bỏ qua các bước còn lại.")
+                break
+            log("Chưa xong, chạy tiếp các bước sau.")
+            ok = True
+        elif step[0] == "roblox":
+            state.pop("window", None)
+            hwnd = find_roblox_window()
+            if hwnd and not dry_run:
+                if user32.IsIconic(hwnd):
+                    user32.ShowWindow(hwnd, SW_RESTORE)
+                bring_to_front(hwnd)
+                time.sleep(0.5)
+            log("Quay lại cửa sổ Roblox.")
+            ok = bool(hwnd) or dry_run
+        elif step[0] == "password_tab":
+            ok = press_tab_and_type(PASSWORD, log, dry_run, state, secret=True)
+        elif step[0] == "click_rightmost":
+            ok = ocr_click_rightmost(step[1], timeout, log, dry_run, state)
+        elif step[0] == "open_url":
+            ok = open_url(step[1], log, dry_run, state)
+        elif step[0] == "type_username":
+            ok = ocr_type_username(step[1], names_path, timeout, log, dry_run, state)
         elif step[0] == "close":
             ok = ocr_close_popup(step[1], POPUP_WAIT, log, dry_run, state)
         elif step[0] == "password":
@@ -813,7 +1047,10 @@ class _StepAction(argparse.Action):
                 parser.error(f"{option_string} cần dạng TỪ:ĐẾN, vd --scroll 2020:2013")
             a, b = (v.strip() for v in values.split(":", 1))
             steps.append(("scroll", a, b, "down" if self.dest == "scroll_down" else "up"))
-        elif self.dest in ("type", "password", "close"):
+        elif self.dest in ("password_tab", "roblox"):
+            steps.append((self.dest,))
+        elif self.dest in ("type", "password", "close", "done_if", "open_url", "type_username",
+                           "click_rightmost", "try"):
             steps.append((self.dest, values))
         else:
             steps.append(("click", values))
@@ -840,6 +1077,25 @@ def main():
                         help="Nếu hiện popup có chữ CHỮ thì bấm dấu X góc trên-phải để đóng; "
                              f"không hiện trong {POPUP_WAIT} giây thì bỏ qua. "
                              "vd --close \"Stay in the game\"")
+    parser.add_argument("--try", action=_StepAction, metavar="CHỮ",
+                        help="Bấm chữ CHỮ đúng 1 lần, không bấm lại; không được cũng chạy tiếp "
+                             "(và --done-if ngay sau đó sẽ không chờ). vd --try \"Log Out#3\"")
+    parser.add_argument("--done-if", action=_StepAction, metavar="CHỮ",
+                        help=f"Chờ tối đa {DONE_WAIT} giây: thấy CHỮ thì coi như xong, bỏ qua các bước "
+                             "còn lại; không thấy thì chạy tiếp. vd --done-if \"Create Account\"")
+    parser.add_argument("--open-url", action=_StepAction, metavar="URL",
+                        help="Mở URL bằng trình duyệt mặc định; các bước sau làm trên cửa sổ trình duyệt")
+    parser.add_argument("--password-tab", action=_StepAction, nargs=0,
+                        help="Nhấn Tab sang ô kế tiếp rồi gõ mật khẩu (PASSWORD). Dùng ngay sau "
+                             "--type-username, khi chữ trong ô mật khẩu khó đọc")
+    parser.add_argument("--roblox", action=_StepAction, nargs=0,
+                        help="Quay lại làm việc trên cửa sổ Roblox (sau các bước trên trình duyệt)")
+    parser.add_argument("--click-rightmost", action=_StepAction, metavar="CHỮ",
+                        help="Bấm biểu tượng ngoài cùng bên phải cùng hàng với chữ CHỮ, "
+                             "vd --click-rightmost Search (bánh răng trên web Roblox)")
+    parser.add_argument("--type-username", action=_StepAction, metavar="CHỮ",
+                        help="Bấm vào ô có chữ CHỮ rồi gõ tên tài khoản vừa tạo "
+                             "(hoặc tên cuối cùng trong names_used.txt)")
     parser.add_argument("--password", action=_StepAction, metavar="CHỮ",
                         help="Bấm vào ô có chữ CHỮ rồi gõ mật khẩu (biến PASSWORD trong code), "
                              "vd --password \"At least 8 characters\"")

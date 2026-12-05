@@ -3,3 +3,5 @@ __pycache__/
 .venv/
 # chứa tên + mật khẩu tài khoản đã tạo
 accounts_created.txt
+# ảnh chụp lúc không tìm thấy chữ
+debug/

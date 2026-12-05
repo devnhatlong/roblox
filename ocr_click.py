@@ -152,7 +152,7 @@ DEFAULT_FLOW = [
     ("click", "=Log Out"),          # nút đỏ trong popup; "=" để không nhầm sang nút lớn
     ("click_rightmost", "Search"),
     ("click", "=Logout"),
-    ("click", "Accept Risk of Losing Account and Log Out"),
+    ("click_back", "Accept Risk", "2"),
     ("roblox",),
     ("try", "Log Out#3"),
     ("done_if", "Create Account"),
@@ -368,6 +368,15 @@ def read_lines(img, lang="en"):
         y1 = max(r["y"] + r["height"] for r in rects)
         lines.append((line["text"], (x0 / scale, y0 / scale, (x1 - x0) / scale, (y1 - y0) / scale)))
     return lines
+
+
+def read_lines_zoom(img, lang="en"):
+    """Đọc lại phần giữa ảnh (bỏ 1/6 mỗi bên) ở cỡ phóng to: Windows OCR hay bỏ sót chữ nhỏ
+    trong ảnh lớn, vd link gạch chân "Accept Risk of Losing Account and Log Out" trong hộp
+    thoại. Tọa độ trả về theo ảnh gốc."""
+    left, right = img.width // 6, img.width * 5 // 6
+    lines = read_lines(img.crop((left, 0, right, img.height)), lang)
+    return [(t, (x + left, y, w, h)) for t, (x, y, w, h) in lines]
 
 
 # Một nút có thể ghi chữ khác nhau tùy phiên bản Roblox.
@@ -699,6 +708,7 @@ def wait_for_text(text, timeout, log=print, state=None):
     deadline = _now() + timeout
     warned_blank = False
     hwnd = None
+    img = None
     while _now() < deadline:
         hwnd = _target_window(state)
         if not hwnd:
@@ -731,12 +741,30 @@ def wait_for_text(text, timeout, log=print, state=None):
         if _close_watched_popups(hwnd, img, lines, state, log):
             continue  # vừa đóng popup: chụp lại rồi tìm tiếp
         pos = find_text(lines, text)
+        if not pos:
+            pos = find_text(read_lines_zoom(img), text)  # chữ nhỏ: đọc lại vùng giữa phóng to
         if pos:
             log(f"Thấy '{text}' tại ({pos[0]}, {pos[1]}).")
             return hwnd, img, pos
         _sleep(WAIT_POLL)
     log(f"Không thấy chữ '{text}' sau {timeout:g} giây.")
+    if img is not None and timeout >= 5:
+        save_debug(img, text, log)
     return hwnd, None, None
+
+
+DEBUG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debug")
+
+
+def save_debug(img, text, log=print):
+    """Lưu ảnh màn hình lúc không tìm thấy chữ vào thư mục debug/ để xem lại."""
+    try:
+        os.makedirs(DEBUG_DIR, exist_ok=True)
+        name = time.strftime("%Y%m%d-%H%M%S-") + (_norm(text)[:30] or "screen") + ".png"
+        img.save(os.path.join(DEBUG_DIR, name))
+        log(f"Đã lưu ảnh màn hình lúc đó: debug/{name}")
+    except Exception:
+        pass
 
 
 def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=False, state=None,
@@ -774,7 +802,8 @@ def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=F
         if changed:
             log(f"Đã bấm '{text}' ({mode}), màn hình đã đổi.")
             return True
-        after = find_text(read_lines(after_img), text)
+        after = (find_text(read_lines(after_img), text)
+                 or find_text(read_lines_zoom(after_img), text))
         if not after or abs(after[0] - pos[0]) > 5 or abs(after[1] - pos[1]) > 5:
             log(f"Đã bấm '{text}' ({mode}), chữ đã biến mất/đổi chỗ.")
             return True
@@ -1214,6 +1243,31 @@ def find_browser_window(title_hint="roblox"):
     return fg if fg in matches else (matches[0] if matches else None)
 
 
+# Bước "click_back": chờ chữ bấy nhiêu giây, không thấy thì làm lại các bước trước đó.
+REDO_WAIT = 8
+REDO_TIMES = 3
+
+
+def _click_or_redo(prev_steps, text, timeout, mode, log, dry_run, state):
+    """Bấm chữ `text`; nếu sau REDO_WAIT giây chưa thấy (vd bấm Logout mà hộp xác nhận không
+    hiện) thì làm lại các bước bấm `prev_steps` (vd bánh răng -> Logout) rồi tìm lại."""
+    for attempt in range(1, REDO_TIMES + 1):
+        _, _, pos = wait_for_text(text, REDO_WAIT, log, state)
+        if pos:
+            return ocr_find_and_click(text, timeout, mode, log, dry_run, state)
+        if attempt == REDO_TIMES:
+            break
+        log(f"↻ Chưa hiện '{text}': làm lại {len(prev_steps)} bước trước (lần {attempt}).")
+        for prev in prev_steps:
+            CONTROL.check()
+            if prev[0] == "click_rightmost":
+                ocr_click_rightmost(prev[1], timeout, log, dry_run, state)
+            else:
+                ocr_find_and_click(prev[1], timeout, mode, log, dry_run, state, retries=1)
+    _, img, pos = wait_for_text(text, timeout, log, state)
+    return bool(pos) and ocr_find_and_click(text, timeout, mode, log, dry_run, state)
+
+
 def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
               names_path=DEFAULT_NAMES, username=None, password=None, on_step=None,
               start_at=0, info=None):
@@ -1229,6 +1283,7 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
        ("open_url", url)       mở url bằng trình duyệt; các bước sau làm trên trình duyệt
        ("type_username", chữ)  bấm vào ô có chữ đó rồi gõ tên tài khoản vừa tạo
        ("click_rightmost", chữ) bấm biểu tượng ngoài cùng bên phải cùng hàng với chữ đó
+       ("click_back", chữ, n)  bấm chữ đó; chưa hiện thì làm lại n bước bấm ngay trước rồi tìm lại
        ("password_tab",)       nhấn Tab sang ô kế tiếp rồi gõ PASSWORD
        ("roblox",)             quay lại làm việc trên cửa sổ Roblox
     Nếu Roblox lúc đầu bị thu nhỏ thì thu nhỏ lại khi xong, trừ khi bước cuối là lăn
@@ -1307,6 +1362,9 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 _sleep(0.5)
             log("Quay lại cửa sổ Roblox.")
             ok = bool(hwnd) or dry_run
+        elif step[0] == "click_back":
+            ok = _click_or_redo(steps[max(i - int(step[2]), 0):i], step[1], timeout, mode, log,
+                                dry_run, state)
         elif step[0] == "password_tab":
             ok = press_tab_and_type(password, log, dry_run, state, secret=True)
         elif step[0] == "click_rightmost":

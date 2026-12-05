@@ -50,12 +50,12 @@ STEP_NAMES = {
     "click": "Bấm", "scroll": "Lăn", "type": "Gõ tên", "password": "Gõ mật khẩu",
     "close": "Đóng popup", "try": "Thử bấm", "done_if": "Kiểm tra", "open_url": "Mở web",
     "type_username": "Gõ tên (web)", "password_tab": "Tab + mật khẩu",
-    "click_rightmost": "Bấm biểu tượng", "roblox": "Về Roblox",
+    "click_rightmost": "Bấm biểu tượng", "roblox": "Về Roblox", "click_back": "Bấm xác nhận",
 }
 
 
 def step_text(step):
-    kind, args = step[0], [a for a in step[1:] if a not in ("up", "down")]
+    kind, args = step[0], [a for a in step[1:] if a not in ("up", "down") and not a.isdigit()]
     return f"{STEP_NAMES.get(kind, kind)}  {' → '.join(args)}".strip()
 
 
@@ -272,7 +272,23 @@ def spin(lo, hi, value, suffix=""):
     if suffix:
         s.setSuffix(suffix)
     s.setButtonSymbols(QSpinBox.NoButtons)
+    # Chỉ gõ được số; số ngoài khoảng [lo, hi] hoặc ô để trống thì tự đưa về số gần nhất.
+    s.setCorrectionMode(QSpinBox.CorrectToNearestValue)
+    s.setToolTip(f"Nhập số từ {lo} đến {hi}")
     return s
+
+
+def with_unit(widget, unit):
+    """Ô nhập số kèm đơn vị (giây, lần...) đứng bên ngoài, bên phải ô."""
+    box = QWidget()
+    row = QHBoxLayout(box)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(8)
+    row.addWidget(widget, 1)
+    lab = QLabel(unit)
+    lab.setObjectName("hint")
+    row.addWidget(lab)
+    return box
 
 
 STYLE = f"""
@@ -536,16 +552,16 @@ class MainWindow(QMainWindow):
         g = QGridLayout()
         g.setHorizontalSpacing(10)
         g.setVerticalSpacing(4)
-        self.timeout = spin(5, 300, 30, " giây")
-        self.delay = spin(0, 600, 3, " giây")
-        self.auto_retry = spin(0, 5, 1, " lần")
+        self.timeout = spin(1, 300, 30)
+        self.delay = spin(1, 600, 3)
+        self.auto_retry = spin(1, 5, 1)
         self.auto_retry.setToolTip("Bước nào lỗi thì tự chạy lại bước đó bấy nhiêu lần trước khi báo lỗi")
         g.addWidget(field_label("Chờ mỗi bước tối đa"), 0, 0)
         g.addWidget(field_label("Nghỉ giữa 2 tài khoản"), 0, 1)
-        g.addWidget(self.timeout, 1, 0)
-        g.addWidget(self.delay, 1, 1)
+        g.addWidget(with_unit(self.timeout, "giây"), 1, 0)
+        g.addWidget(with_unit(self.delay, "giây"), 1, 1)
         g.addWidget(field_label("Tự thử lại bước lỗi"), 2, 0)
-        g.addWidget(self.auto_retry, 3, 0)
+        g.addWidget(with_unit(self.auto_retry, "lần"), 3, 0)
         lay.addLayout(g)
         self.stop_on_error = QCheckBox("Dừng khi một tài khoản bị lỗi")
         self.stop_on_error.setChecked(True)
@@ -1008,11 +1024,20 @@ def dark_palette():
     return pal
 
 
+def checkmark_style():
+    """Dấu ✓ trong ô check: stylesheet của Qt chỉ nhận ảnh từ file, nên vẽ icon ra file PNG."""
+    import tempfile
+    path = os.path.join(tempfile.gettempdir(), "roblox_tool_check.png")
+    qta.icon("fa6s.check", color="#ffffff").pixmap(32, 32).save(path)
+    url = path.replace("\\", "/")
+    return f"QCheckBox::indicator:checked {{ image: url({url}); }}\n"
+
+
 def main():
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setPalette(dark_palette())
-    app.setStyleSheet(STYLE)
+    app.setStyleSheet(STYLE + checkmark_style())
     win = MainWindow()
     win.show()
     sys.exit(app.exec())

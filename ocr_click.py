@@ -45,6 +45,11 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 # Mật khẩu gõ vào ở bước --password.
 PASSWORD = "123456kl"
 
+# True: đưa Roblox lên trước và để nguyên ở đó (để xem nó chạy), không trả lại cửa sổ cũ,
+# không trả chuột về chỗ cũ, không thu nhỏ lại khi xong.
+# False: chỉ chớp Roblox lên lúc bấm rồi trả lại cửa sổ/chuột như cũ.
+STAY_IN_FRONT = True
+
 ROBLOX_PROCESSES = {"robloxplayerbeta.exe", "windows10universal.exe", "roblox.exe"}
 
 PW_CLIENTONLY = 0x1
@@ -175,6 +180,11 @@ def unminimize_in_background(hwnd):
     (Cửa sổ thu nhỏ thì Windows không vẽ nên không chụp/bấm được.) Trả về True nếu đã khôi phục."""
     if not user32.IsIconic(hwnd):
         return False
+    if STAY_IN_FRONT:
+        user32.ShowWindow(hwnd, SW_RESTORE)
+        bring_to_front(hwnd)
+        time.sleep(1.0)  # chờ Roblox vẽ lại
+        return False  # để hiện luôn, không thu nhỏ lại khi xong
     user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
     user32.SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
     time.sleep(1.0)  # chờ Roblox vẽ lại
@@ -272,6 +282,15 @@ def find_text(lines, target):
     Khi có nhiều chỗ khớp, chúng được xếp từ trên xuống; thêm "#số" vào cuối `target` để
     chọn chỗ thứ mấy: "Create Account#2" = chỗ thứ 2, "Create Account#-1" = chỗ dưới cùng.
     Không có #số thì lấy chỗ trên cùng. Trả về tâm (x, y) hoặc None."""
+    box = find_text_box(lines, target)
+    if box:
+        x, y, w, h = box
+        return int(x + w / 2), int(y + h / 2)
+    return None
+
+
+def find_text_box(lines, target):
+    """Giống find_text nhưng trả về khung chữ (x, y, w, h) hoặc None."""
     target, index = _split_index(target)
     targets = [_norm(t) for t in TEXT_ALIASES.get(target.lower().strip(), [target])]
     exact = [b for t in targets for text, b in lines if _norm(text) == t]
@@ -285,9 +304,45 @@ def find_text(lines, target):
         else:
             pick = group[index] if len(group) >= -index else None
         if pick:
-            x, y, w, h = pick
-            return int(x + w / 2), int(y + h / 2)
+            return pick
     return None
+
+
+def find_close_button(img, box, bright=200, dark=120):
+    """Tìm dấu X ở góc trên-phải của hộp thoại nền sáng có chứa dòng chữ `box` (x, y, w, h).
+    Dò mép trái/phải/trên của hộp thoại từ dòng chữ, rồi lấy tâm các điểm tối ở góc
+    trên-phải. Trả về (x, y) theo tọa độ ảnh, hoặc None nếu không dò được hộp thoại."""
+    gray = img.convert("L")
+    px = gray.load()
+    W, H = gray.size
+    x, y, w, h = box
+    row = min(max(int(y + h / 2), 0), H - 1)
+    r = min(int(x + w) + 3, W - 1)
+    while r + 1 < W and px[r + 1, row] > bright:
+        r += 1
+    l = max(int(x) - 3, 0)
+    while l - 1 >= 0 and px[l - 1, row] > bright:
+        l -= 1
+    pw = r - l
+    if pw < 50:
+        return None
+    col = max(r - max(20, int(pw * 0.03)), 0)  # cột gần mép phải, tránh góc bo tròn
+    t = row
+    while t - 1 >= 0 and px[col, t - 1] > bright:
+        t -= 1
+    # Tìm điểm tối trong góc trên-phải (khoảng 20% bề rộng hộp thoại), chừa mép ra
+    # để không lẫn nền tối bên ngoài góc bo tròn.
+    size = int(pw * 0.2)
+    margin = max(8, int(pw * 0.03))
+    xs, ys = [], []
+    for yy in range(t + margin, min(t + size, H)):
+        for xx in range(max(r - size, 0), r - margin):
+            if px[xx, yy] < dark:
+                xs.append(xx)
+                ys.append(yy)
+    if xs:
+        return sum(xs) // len(xs), sum(ys) // len(ys)
+    return int(r - pw * 0.075), int(t + pw * 0.075)  # không thấy: đoán theo tỉ lệ
 
 
 # ---------------------------------------------------------------- bấm
@@ -436,6 +491,8 @@ def click_foreground(hwnd, x, y, then=None):
     if then:
         then()
         time.sleep(0.2)
+    if STAY_IN_FRONT:
+        return
     user32.SetCursorPos(prev_mouse.x, prev_mouse.y)
     if prev_win and prev_win != hwnd:
         bring_to_front(prev_win)
@@ -472,7 +529,10 @@ def wait_for_text(text, timeout, log=print, state=None):
                 warned_blank = True
             time.sleep(1)
             continue
-        pos = find_text(read_lines(img), text)
+        lines = read_lines(img)
+        if _close_watched_popups(hwnd, img, lines, state, log):
+            continue  # vừa đóng popup: chụp lại rồi tìm tiếp
+        pos = find_text(lines, text)
         if pos:
             log(f"Thấy '{text}' tại ({pos[0]}, {pos[1]}) trong cửa sổ Roblox.")
             return hwnd, img, pos
@@ -513,10 +573,15 @@ def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=F
     return False
 
 
+# Bước --scroll-down lăn liền một loạt bấy nhiêu nấc rồi mới đọc chữ (lăn nhanh xuống cuối).
+FAST_SCROLL_NOTCHES = 25
+
+
 def ocr_scroll_to(anchor, target, timeout=30, log=print, dry_run=False, state=None,
-                  max_scrolls=60, direction="up"):
-    """Tìm chữ `anchor` (vd "2020"), để chuột thật tại đó rồi lăn từng nấc (`direction`:
-    "up" hoặc "down") cho tới khi thấy chữ `target` (vd "2013"). `anchor` rỗng: để chuột
+                  max_scrolls=60, direction="up", notches=1):
+    """Tìm chữ `anchor` (vd "2020"), để chuột thật tại đó rồi lăn (`direction`: "up" hoặc
+    "down") cho tới khi thấy chữ `target` (vd "2013"). Mỗi lượt lăn liền `notches` nấc rồi
+    mới đọc chữ: 1 = lăn chậm từng nấc, số lớn = lăn nhanh. `anchor` rỗng: để chuột
     ở giữa cửa sổ Roblox. Chuột được để nguyên tại chỗ, Roblox được để ở trước.
     Trả về True nếu đã thấy `target`."""
     if state is None:
@@ -546,25 +611,96 @@ def ocr_scroll_to(anchor, target, timeout=30, log=print, dry_run=False, state=No
         if found:
             log(f"Đã thấy '{target}' tại ({found[0]}, {found[1]}).")
             return True
-        _send_wheel(1 if up else -1)  # lăn một nấc
+        for _ in range(notches):
+            _send_wheel(1 if up else -1)  # lăn một nấc
+            if notches > 1:
+                time.sleep(0.01)
         time.sleep(0.4)  # chờ danh sách lăn xong
         lines = read_lines(capture_window(hwnd))
     if find_text(lines, target):
         log(f"Đã thấy '{target}'.")
         return True
-    log(f"Lăn {max_scrolls} nấc mà không thấy '{target}'.")
+    log(f"Lăn {max_scrolls * notches} nấc mà không thấy '{target}'.")
+    return False
+
+
+# Bước --close chờ popup tối đa bấy nhiêu giây; không thấy thì chạy bước tiếp theo (popup
+# vẫn được canh tiếp: hiện trễ thì các bước sau tự đóng nó trước khi làm việc của mình).
+POPUP_WAIT = 30
+
+
+def _close_watched_popups(hwnd, img, lines, state, log=print):
+    """Nếu đang thấy một popup có trong state["popups"] thì bấm dấu X để đóng.
+    Trả về True nếu đã bấm đóng (người gọi nên chụp lại màn hình)."""
+    for text in state.get("popups", ()):
+        box = find_text_box(lines, text)
+        if not box:
+            continue
+        xpos = find_close_button(img, box)
+        if xpos:
+            log(f"Popup '{text}' hiện ra: bấm dấu X tại ({xpos[0]}, {xpos[1]}) trước.")
+            click_foreground(hwnd, *xpos)
+            time.sleep(1.0)
+            return True
+    return False
+
+
+def ocr_close_popup(text, wait=POPUP_WAIT, log=print, dry_run=False, state=None):
+    """Nếu thấy popup có chữ `text` (vd "Stay in the game") thì bấm dấu X ở góc trên-phải
+    của nó. Popup không hiện trong `wait` giây thì bỏ qua. Dù thế nào, từ đây về sau các
+    bước khác vẫn canh popup này và tự đóng nếu nó hiện ra.
+    Trả về False chỉ khi thấy popup mà không đóng được."""
+    if state is None:
+        state = {}
+    hwnd, img, pos = wait_for_text(text, wait, log, state)
+    if text not in state.setdefault("popups", []):
+        state["popups"].append(text)
+    if not pos:
+        log("Chưa thấy popup, chạy tiếp (vẫn canh popup ở các bước sau).")
+        return True
+    for attempt in range(1, 4):
+        xpos = find_close_button(img, find_text_box(read_lines(img), text))
+        if not xpos:
+            log("Không dò được dấu X của popup.")
+            return False
+        log(f"Dấu X ở ({xpos[0]}, {xpos[1]}).")
+        if dry_run:
+            return True
+        click_foreground(hwnd, *xpos)
+        time.sleep(1.0)
+        try:
+            img = capture_window(hwnd)
+        except RuntimeError:
+            return True
+        if not find_text(read_lines(img), text):
+            log("Đã đóng popup.")
+            return True
+        log(f"Lần {attempt}: popup vẫn còn, bấm lại...")
+    log("Không đóng được popup.")
     return False
 
 
 DEFAULT_NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "names.txt")
 
 
+def _used_path(path):
+    root, ext = os.path.splitext(path)
+    return f"{root}_used{ext}"
+
+
 def next_name(path):
-    """Tên đầu tiên còn lại trong file danh sách (mỗi dòng một tên), hoặc None nếu hết."""
+    """Tên đầu tiên trong file danh sách (mỗi dòng một tên) mà CHƯA có trong file
+    *_used.txt, hoặc None nếu hết. (Phòng khi tên đã dùng bị ghi lại vào danh sách,
+    vd do trình soạn thảo đang mở file lưu đè nội dung cũ.)"""
+    used = set()
+    if os.path.exists(_used_path(path)):
+        with open(_used_path(path), encoding="utf-8") as f:
+            used = {l.strip().lower() for l in f if l.strip()}
     with open(path, encoding="utf-8") as f:
         for line in f:
-            if line.strip():
-                return line.strip()
+            name = line.strip()
+            if name and name.lower() not in used:
+                return name
     return None
 
 
@@ -572,12 +708,10 @@ def mark_name_used(path, name):
     """Xoá `name` khỏi file danh sách và ghi thêm vào file *_used.txt bên cạnh."""
     with open(path, encoding="utf-8") as f:
         names = [l.strip() for l in f if l.strip()]
-    if name in names:
-        names.remove(name)
+    names = [n for n in names if n.lower() != name.lower()]
     with open(path, "w", encoding="utf-8") as f:
         f.write("".join(n + "\n" for n in names))
-    root, ext = os.path.splitext(path)
-    with open(f"{root}_used{ext}", "a", encoding="utf-8") as f:
+    with open(_used_path(path), "a", encoding="utf-8") as f:
         f.write(name + "\n")
 
 
@@ -637,6 +771,7 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
        ("scroll", từ, đến)     để chuột tại chữ `từ`, lăn tới khi thấy chữ `đến`
        ("type", chữ)           bấm vào ô có chữ đó rồi gõ tên tiếp theo trong `names_path`
        ("password", chữ)       bấm vào ô có chữ đó rồi gõ PASSWORD
+       ("close", chữ)          nếu có popup chứa chữ đó thì bấm dấu X để đóng
     Nếu Roblox lúc đầu bị thu nhỏ thì thu nhỏ lại khi xong, trừ khi bước cuối là lăn
     (lúc đó Roblox và chuột được để nguyên để bấm tiếp bằng tay).
     Trả về True nếu mọi bước đều xong."""
@@ -646,10 +781,14 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
     for i, step in enumerate(steps):
         log(f"--- Bước {i + 1}/{len(steps)}: {step[0]} {' -> '.join(step[1:])}")
         if step[0] == "scroll":
+            down = len(step) > 3 and step[3] == "down"
             ok = ocr_scroll_to(step[1], step[2], timeout, log, dry_run, state,
-                               direction=step[3] if len(step) > 3 else "up")
+                               direction="down" if down else "up",
+                               notches=FAST_SCROLL_NOTCHES if down else 1)
         elif step[0] == "type":
             ok = ocr_type_next_name(step[1], names_path, timeout, log, dry_run, state)
+        elif step[0] == "close":
+            ok = ocr_close_popup(step[1], POPUP_WAIT, log, dry_run, state)
         elif step[0] == "password":
             ok = ocr_find_and_type(step[1], PASSWORD, timeout, log, dry_run, state, secret=True)
         else:
@@ -674,7 +813,7 @@ class _StepAction(argparse.Action):
                 parser.error(f"{option_string} cần dạng TỪ:ĐẾN, vd --scroll 2020:2013")
             a, b = (v.strip() for v in values.split(":", 1))
             steps.append(("scroll", a, b, "down" if self.dest == "scroll_down" else "up"))
-        elif self.dest in ("type", "password"):
+        elif self.dest in ("type", "password", "close"):
             steps.append((self.dest, values))
         else:
             steps.append(("click", values))
@@ -691,11 +830,16 @@ def main():
                         help="Để chuột tại chữ TỪ rồi lăn tới khi thấy chữ ĐẾN, vd --scroll 2020:2013. "
                              "Chạy theo đúng thứ tự cùng các --text")
     parser.add_argument("--scroll-down", action=_StepAction, metavar="TỪ:ĐẾN",
-                        help="Giống --scroll nhưng lăn xuống. Bỏ trống TỪ để đặt chuột giữa cửa sổ, "
+                        help="Giống --scroll nhưng lăn xuống thật nhanh (mỗi lượt FAST_SCROLL_NOTCHES nấc "
+                             "rồi mới đọc chữ). Bỏ trống TỪ để đặt chuột giữa cửa sổ, "
                              "vd --scroll-down \":Log Out\"")
     parser.add_argument("--type", action=_StepAction, metavar="CHỮ",
                         help="Bấm vào ô có chữ CHỮ rồi gõ tên tiếp theo trong file --names, "
                              "vd --type \"Don't use your real name\"")
+    parser.add_argument("--close", action=_StepAction, metavar="CHỮ",
+                        help="Nếu hiện popup có chữ CHỮ thì bấm dấu X góc trên-phải để đóng; "
+                             f"không hiện trong {POPUP_WAIT} giây thì bỏ qua. "
+                             "vd --close \"Stay in the game\"")
     parser.add_argument("--password", action=_StepAction, metavar="CHỮ",
                         help="Bấm vào ô có chữ CHỮ rồi gõ mật khẩu (biến PASSWORD trong code), "
                              "vd --password \"At least 8 characters\"")

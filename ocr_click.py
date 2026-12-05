@@ -17,10 +17,20 @@ Cách dùng:
     python ocr_click.py --text "Create Account" --text "Date"   # bấm lần lượt
     python ocr_click.py --text "Create Account" --text "Date" --scroll 2020:2013
                                                # ... rồi để chuột ở 2020, lăn lên tới khi thấy 2013
+    python ocr_click.py --text "Create Account" --text "Date" --scroll 2020:2013 --text "Confirm Birthday"
+                                               # ... rồi bấm "Confirm Birthday"
+    python ocr_click.py ... --text "Confirm Birthday" --type "Don't use your real name"
+                                               # ... rồi bấm ô tên, gõ tên tiếp theo trong names.txt
+    python ocr_click.py ... --type "Don't use your real name" --password "At least 8 characters"
+                                               # ... rồi bấm ô mật khẩu, gõ PASSWORD
+    python ocr_click.py --text More --scroll-down ":Log Out" --text "Log Out" --text "Log Out#-1"
+                                               # bấm More, lăn xuống tới khi thấy Log Out, bấm,
+                                               # rồi bấm nút Log Out dưới cùng trong hộp xác nhận
     python ocr_click.py --list                 # chỉ in ra các chữ đọc được, không bấm
 """
 import argparse
 import ctypes
+import os
 import re
 import sys
 import time
@@ -31,6 +41,9 @@ from PIL import Image
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+# Mật khẩu gõ vào ở bước --password.
+PASSWORD = "123456kl"
 
 ROBLOX_PROCESSES = {"robloxplayerbeta.exe", "windows10universal.exe", "roblox.exe"}
 
@@ -245,16 +258,34 @@ TEXT_ALIASES = {
 }
 
 
+def _split_index(target):
+    """Tách "Create Account#2" thành ("Create Account", 2). Không có #số thì số là None."""
+    m = re.fullmatch(r"(.*?)\s*#(-?\d+)", target.strip())
+    if m and int(m.group(2)) != 0:
+        return m.group(1), int(m.group(2))
+    return target, None
+
+
 def find_text(lines, target):
     """Tìm dòng khớp `target` (hoặc chữ tương đương trong TEXT_ALIASES). Ưu tiên khớp
     nguyên dòng (để "Log In" không trúng "Log in to Roblox"), sau đó mới tới dòng có chứa.
-    Trả về tâm (x, y) hoặc None."""
+    Khi có nhiều chỗ khớp, chúng được xếp từ trên xuống; thêm "#số" vào cuối `target` để
+    chọn chỗ thứ mấy: "Create Account#2" = chỗ thứ 2, "Create Account#-1" = chỗ dưới cùng.
+    Không có #số thì lấy chỗ trên cùng. Trả về tâm (x, y) hoặc None."""
+    target, index = _split_index(target)
     targets = [_norm(t) for t in TEXT_ALIASES.get(target.lower().strip(), [target])]
     exact = [b for t in targets for text, b in lines if _norm(text) == t]
     partial = [b for t in targets for text, b in lines if t in _norm(text)]
     for group in (exact, partial):
-        if group:
-            x, y, w, h = group[0]
+        group = sorted(set(group), key=lambda b: (b[1], b[0]))  # từ trên xuống
+        if index is None:
+            pick = group[0] if group else None
+        elif index > 0:
+            pick = group[index - 1] if len(group) >= index else None
+        else:
+            pick = group[index] if len(group) >= -index else None
+        if pick:
+            x, y, w, h = pick
             return int(x + w / 2), int(y + h / 2)
     return None
 
@@ -303,9 +334,14 @@ class _MOUSEINPUT(ctypes.Structure):
                 ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
 
 
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
 class _INPUT(ctypes.Structure):
     class _U(ctypes.Union):
-        _fields_ = [("mi", _MOUSEINPUT), ("_pad", ctypes.c_byte * 32)]
+        _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT), ("_pad", ctypes.c_byte * 32)]
     _anonymous_ = ("u",)
     _fields_ = [("type", wintypes.DWORD), ("u", _U)]
 
@@ -339,6 +375,32 @@ def _send_wheel(notches):
     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
 
 
+KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x2, 0x4
+VK_CONTROL, VK_A = 0x11, 0x41
+
+
+def _send_key(vk=0, scan=0, flags=0):
+    inp = _INPUT(type=1)
+    inp.ki.wVk, inp.ki.wScan, inp.ki.dwFlags = vk, scan, flags
+    user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
+
+
+def select_all():
+    """Nhấn Ctrl+A (để chữ gõ sau đó thay hết chữ cũ trong ô)."""
+    _send_key(VK_CONTROL)
+    _send_key(VK_A)
+    _send_key(VK_A, flags=KEYEVENTF_KEYUP)
+    _send_key(VK_CONTROL, flags=KEYEVENTF_KEYUP)
+
+
+def type_text(text, delay=0.05):
+    """Gõ chữ bằng bàn phím thật (từng ký tự Unicode) vào cửa sổ đang có focus."""
+    for ch in text:
+        _send_key(scan=ord(ch), flags=KEYEVENTF_UNICODE)
+        _send_key(scan=ord(ch), flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)
+        time.sleep(delay)
+
+
 def move_mouse_to(hwnd, x, y):
     """Đưa Roblox lên trước rồi rê chuột thật tới (x, y) trong cửa sổ."""
     pt = wintypes.POINT(x, y)
@@ -351,8 +413,9 @@ def move_mouse_to(hwnd, x, y):
         time.sleep(0.02)
 
 
-def click_foreground(hwnd, x, y):
-    """Đưa Roblox lên trước, bấm bằng chuột thật, rồi trả lại cửa sổ và chuột như cũ."""
+def click_foreground(hwnd, x, y, then=None):
+    """Đưa Roblox lên trước, bấm bằng chuột thật, rồi trả lại cửa sổ và chuột như cũ.
+    `then`: hàm gọi ngay sau khi bấm, lúc Roblox vẫn đang có focus (vd để gõ chữ)."""
     prev_win = user32.GetForegroundWindow()
     prev_mouse = wintypes.POINT()
     user32.GetCursorPos(ctypes.byref(prev_mouse))
@@ -370,6 +433,9 @@ def click_foreground(hwnd, x, y):
     time.sleep(0.12)
     _send_mouse(MOUSEEVENTF_LEFTUP)
     time.sleep(0.3)
+    if then:
+        then()
+        time.sleep(0.2)
     user32.SetCursorPos(prev_mouse.x, prev_mouse.y)
     if prev_win and prev_win != hwnd:
         bring_to_front(prev_win)
@@ -448,24 +514,39 @@ def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=F
 
 
 def ocr_scroll_to(anchor, target, timeout=30, log=print, dry_run=False, state=None,
-                  max_scrolls=60):
-    """Tìm chữ `anchor` (vd "2020"), để chuột thật tại đó rồi lăn LÊN từng nấc cho tới khi
-    thấy chữ `target` (vd "2013"). Chuột được để nguyên tại chỗ, Roblox được để ở trước.
+                  max_scrolls=60, direction="up"):
+    """Tìm chữ `anchor` (vd "2020"), để chuột thật tại đó rồi lăn từng nấc (`direction`:
+    "up" hoặc "down") cho tới khi thấy chữ `target` (vd "2013"). `anchor` rỗng: để chuột
+    ở giữa cửa sổ Roblox. Chuột được để nguyên tại chỗ, Roblox được để ở trước.
     Trả về True nếu đã thấy `target`."""
-    hwnd, img, pos = wait_for_text(anchor, timeout, log, state)
-    if not pos:
-        return False
+    if state is None:
+        state = {}
+    if anchor:
+        hwnd, img, pos = wait_for_text(anchor, timeout, log, state)
+        if not pos:
+            return False
+    else:
+        hwnd = find_roblox_window()
+        if not hwnd:
+            log("Không thấy cửa sổ Roblox.")
+            return False
+        if unminimize_in_background(hwnd):
+            state["restored"] = True
+        img = capture_window(hwnd)
+        pos = (img.width // 2, img.height // 2)
+        anchor = "giữa cửa sổ"
     lines = read_lines(img)
     if dry_run:
         return True
     move_mouse_to(hwnd, *pos)
-    log(f"Đã để chuột tại '{anchor}', lăn lên tới '{target}'...")
+    up = direction == "up"
+    log(f"Đã để chuột tại '{anchor}', lăn {'lên' if up else 'xuống'} tới '{target}'...")
     for _ in range(max_scrolls):
         found = find_text(lines, target)
         if found:
             log(f"Đã thấy '{target}' tại ({found[0]}, {found[1]}).")
             return True
-        _send_wheel(1)  # lăn lên một nấc
+        _send_wheel(1 if up else -1)  # lăn một nấc
         time.sleep(0.4)  # chờ danh sách lăn xong
         lines = read_lines(capture_window(hwnd))
     if find_text(lines, target):
@@ -475,10 +556,87 @@ def ocr_scroll_to(anchor, target, timeout=30, log=print, dry_run=False, state=No
     return False
 
 
-def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False):
+DEFAULT_NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "names.txt")
+
+
+def next_name(path):
+    """Tên đầu tiên còn lại trong file danh sách (mỗi dòng một tên), hoặc None nếu hết."""
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                return line.strip()
+    return None
+
+
+def mark_name_used(path, name):
+    """Xoá `name` khỏi file danh sách và ghi thêm vào file *_used.txt bên cạnh."""
+    with open(path, encoding="utf-8") as f:
+        names = [l.strip() for l in f if l.strip()]
+    if name in names:
+        names.remove(name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("".join(n + "\n" for n in names))
+    root, ext = os.path.splitext(path)
+    with open(f"{root}_used{ext}", "a", encoding="utf-8") as f:
+        f.write(name + "\n")
+
+
+def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=None,
+                      secret=False):
+    """Tìm ô có chữ gợi ý `text` (vd "Don't use your real name"), bấm vào rồi gõ `value`.
+    `secret`: không in `value` ra log (vd mật khẩu).
+    Luôn dùng chuột/bàn phím thật. Trả về True nếu đã gõ."""
+    shown = "*" * len(value) if secret else value
+    hwnd, img, pos = wait_for_text(text, timeout, log, state)
+    if not pos:
+        return False
+    if dry_run:
+        log(f"Sẽ gõ '{shown}'.")
+        return True
+
+    def do_type():
+        select_all()
+        time.sleep(0.05)
+        type_text(value)
+
+    # Coi là gõ được nếu đọc thấy chữ đã gõ trong ô, hoặc chữ gợi ý `text` đã biến mất
+    # (ô mật khẩu chỉ hiện dấu chấm nên chỉ dựa vào cách thứ hai).
+    for attempt in range(1, 4):
+        click_foreground(hwnd, *pos, then=do_type)
+        time.sleep(1.0)
+        try:
+            lines = read_lines(capture_window(hwnd))
+        except RuntimeError:
+            lines = []
+        if (not secret and find_text(lines, value)) or not find_text(lines, text):
+            log(f"Đã gõ '{shown}' vào ô '{text}'.")
+            return True
+        log(f"Lần {attempt}: chưa thấy chữ trong ô, thử lại...")
+    log(f"Không gõ được vào ô '{text}'.")
+    return False
+
+
+def ocr_type_next_name(text, names_path=DEFAULT_NAMES, timeout=30, log=print, dry_run=False,
+                       state=None):
+    """Gõ tên tiếp theo trong file `names_path` vào ô có chữ `text`.
+    Gõ xong thì chuyển tên đó sang file *_used.txt."""
+    name = next_name(names_path)
+    if not name:
+        log(f"Hết tên trong {names_path}.")
+        return False
+    ok = ocr_find_and_type(text, name, timeout, log, dry_run, state)
+    if ok and not dry_run:
+        mark_name_used(names_path, name)
+    return ok
+
+
+def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
+              names_path=DEFAULT_NAMES):
     """Chạy lần lượt các bước, dừng ở bước đầu tiên thất bại. Mỗi bước là:
        ("click", chữ)          hoặc một chuỗi: tìm chữ rồi bấm
        ("scroll", từ, đến)     để chuột tại chữ `từ`, lăn tới khi thấy chữ `đến`
+       ("type", chữ)           bấm vào ô có chữ đó rồi gõ tên tiếp theo trong `names_path`
+       ("password", chữ)       bấm vào ô có chữ đó rồi gõ PASSWORD
     Nếu Roblox lúc đầu bị thu nhỏ thì thu nhỏ lại khi xong, trừ khi bước cuối là lăn
     (lúc đó Roblox và chuột được để nguyên để bấm tiếp bằng tay).
     Trả về True nếu mọi bước đều xong."""
@@ -488,7 +646,12 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False):
     for i, step in enumerate(steps):
         log(f"--- Bước {i + 1}/{len(steps)}: {step[0]} {' -> '.join(step[1:])}")
         if step[0] == "scroll":
-            ok = ocr_scroll_to(step[1], step[2], timeout, log, dry_run, state)
+            ok = ocr_scroll_to(step[1], step[2], timeout, log, dry_run, state,
+                               direction=step[3] if len(step) > 3 else "up")
+        elif step[0] == "type":
+            ok = ocr_type_next_name(step[1], names_path, timeout, log, dry_run, state)
+        elif step[0] == "password":
+            ok = ocr_find_and_type(step[1], PASSWORD, timeout, log, dry_run, state, secret=True)
         else:
             ok = ocr_find_and_click(step[1], timeout, mode, log, dry_run, state)
         if not ok:
@@ -506,11 +669,13 @@ class _StepAction(argparse.Action):
 
     def __call__(self, parser, namespace, values, option_string=None):
         steps = list(getattr(namespace, "steps", None) or [])
-        if self.dest == "scroll":
+        if self.dest in ("scroll", "scroll_down"):
             if ":" not in values:
-                parser.error("--scroll cần dạng TỪ:ĐẾN, vd --scroll 2020:2013")
+                parser.error(f"{option_string} cần dạng TỪ:ĐẾN, vd --scroll 2020:2013")
             a, b = (v.strip() for v in values.split(":", 1))
-            steps.append(("scroll", a, b))
+            steps.append(("scroll", a, b, "down" if self.dest == "scroll_down" else "up"))
+        elif self.dest in ("type", "password"):
+            steps.append((self.dest, values))
         else:
             steps.append(("click", values))
         namespace.steps = steps
@@ -525,6 +690,18 @@ def main():
     parser.add_argument("--scroll", action=_StepAction, metavar="TỪ:ĐẾN",
                         help="Để chuột tại chữ TỪ rồi lăn tới khi thấy chữ ĐẾN, vd --scroll 2020:2013. "
                              "Chạy theo đúng thứ tự cùng các --text")
+    parser.add_argument("--scroll-down", action=_StepAction, metavar="TỪ:ĐẾN",
+                        help="Giống --scroll nhưng lăn xuống. Bỏ trống TỪ để đặt chuột giữa cửa sổ, "
+                             "vd --scroll-down \":Log Out\"")
+    parser.add_argument("--type", action=_StepAction, metavar="CHỮ",
+                        help="Bấm vào ô có chữ CHỮ rồi gõ tên tiếp theo trong file --names, "
+                             "vd --type \"Don't use your real name\"")
+    parser.add_argument("--password", action=_StepAction, metavar="CHỮ",
+                        help="Bấm vào ô có chữ CHỮ rồi gõ mật khẩu (biến PASSWORD trong code), "
+                             "vd --password \"At least 8 characters\"")
+    parser.add_argument("--names", default=DEFAULT_NAMES,
+                        help="File danh sách tên, mỗi dòng một tên (mặc định: names.txt cạnh script). "
+                             "Tên đã gõ được chuyển sang names_used.txt")
     parser.add_argument("--mode", choices=["background", "foreground"], default="foreground",
                         help="foreground: chuột thật, chớp nhanh rồi trả lại (dùng được với Roblox); "
                              "background: bấm ngầm (Roblox Player bỏ qua kiểu này)")
@@ -551,7 +728,7 @@ def main():
                 print(f"  ({int(x + w / 2):4d}, {int(y + h / 2):4d})  {text}")
         return
 
-    ok = run_steps(args.steps or ["Create Account"], args.timeout, args.mode)
+    ok = run_steps(args.steps or ["Create Account"], args.timeout, args.mode, names_path=args.names)
     sys.exit(0 if ok else 2)
 
 

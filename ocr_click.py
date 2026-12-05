@@ -14,6 +14,9 @@ Cách hoạt động:
 Cách dùng:
     python ocr_click.py --text "Create Account"
     python ocr_click.py --text "Log In" --mode foreground
+    python ocr_click.py --text "Create Account" --text "Date"   # bấm lần lượt
+    python ocr_click.py --text "Create Account" --text "Date" --scroll 2020:2013
+                                               # ... rồi để chuột ở 2020, lăn lên tới khi thấy 2013
     python ocr_click.py --list                 # chỉ in ra các chữ đọc được, không bấm
 """
 import argparse
@@ -198,6 +201,18 @@ def is_blank(img):
     return hi - lo < 8
 
 
+def screen_changed(before, after, threshold=0.01):
+    """True nếu hơn `threshold` (tỉ lệ) số điểm ảnh đổi rõ rệt, vd khi mở danh sách chọn."""
+    from PIL import ImageChops
+
+    if before.size != after.size:
+        return True
+    diff = ImageChops.difference(before.convert("L"), after.convert("L"))
+    diff = diff.point(lambda v: 255 if v > 30 else 0)
+    changed = diff.histogram()[255]
+    return changed > threshold * before.width * before.height
+
+
 # ---------------------------------------------------------------- đọc chữ
 def _norm(s):
     return re.sub(r"[^a-z0-9]", "", s.lower())
@@ -313,6 +328,29 @@ def _send_mouse(flags, sx=None, sy=None):
     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
 
 
+MOUSEEVENTF_WHEEL, WHEEL_DELTA = 0x0800, 120
+
+
+def _send_wheel(notches):
+    """Lăn chuột thật tại vị trí chuột hiện tại. notches > 0: lăn lên, < 0: lăn xuống."""
+    inp = _INPUT(type=0)
+    inp.mi.dwFlags = MOUSEEVENTF_WHEEL
+    inp.mi.mouseData = (notches * WHEEL_DELTA) & 0xFFFFFFFF
+    user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
+
+
+def move_mouse_to(hwnd, x, y):
+    """Đưa Roblox lên trước rồi rê chuột thật tới (x, y) trong cửa sổ."""
+    pt = wintypes.POINT(x, y)
+    user32.ClientToScreen(hwnd, ctypes.byref(pt))
+    if not bring_to_front(hwnd):
+        print("Cảnh báo: không đưa được Roblox lên trước.")
+    time.sleep(0.3)
+    for i in range(6, -1, -1):
+        _send_mouse(0, pt.x - i * 4, pt.y - i * 2)
+        time.sleep(0.02)
+
+
 def click_foreground(hwnd, x, y):
     """Đưa Roblox lên trước, bấm bằng chuột thật, rồi trả lại cửa sổ và chuột như cũ."""
     prev_win = user32.GetForegroundWindow()
@@ -338,12 +376,15 @@ def click_foreground(hwnd, x, y):
 
 
 # ---------------------------------------------------------------- quy trình chính
-def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=False):
-    """Chờ tối đa `timeout` giây cho chữ `text` xuất hiện trong cửa sổ Roblox rồi bấm.
-    Trả về True nếu đã bấm (hoặc đã thấy, khi dry_run)."""
+def wait_for_text(text, timeout, log=print, state=None):
+    """Chờ tối đa `timeout` giây cho chữ `text` xuất hiện trong cửa sổ Roblox.
+    Nếu Roblox đang thu nhỏ thì khôi phục (không lấy focus) và ghi state["restored"] = True.
+    Trả về (hwnd, img, (x, y)), hoặc (hwnd, None, None) nếu hết giờ."""
+    if state is None:
+        state = {}
     deadline = time.time() + timeout
-    restored = False
     warned_blank = False
+    hwnd = None
     while time.time() < deadline:
         hwnd = find_roblox_window()
         if not hwnd:
@@ -351,55 +392,139 @@ def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=F
             time.sleep(1)
             continue
         if user32.IsIconic(hwnd):
-            if mode == "background":
-                log("Roblox đang thu nhỏ: khôi phục ở dưới cùng (không lấy focus)...")
-                restored = unminimize_in_background(hwnd) or restored
-            else:
-                log("Roblox đang thu nhỏ: khôi phục để đọc chữ...")
-                restored = unminimize_in_background(hwnd) or restored
-
-        img = capture_window(hwnd)
+            log("Roblox đang thu nhỏ: khôi phục ở dưới cùng (không lấy focus)...")
+            if unminimize_in_background(hwnd):
+                state["restored"] = True
+        try:
+            img = capture_window(hwnd)
+        except RuntimeError:
+            time.sleep(1)
+            continue
         if is_blank(img):
             if not warned_blank:
                 log("Ảnh chụp cửa sổ Roblox bị trống/đen, đang thử lại...")
                 warned_blank = True
             time.sleep(1)
             continue
-
         pos = find_text(read_lines(img), text)
         if pos:
             log(f"Thấy '{text}' tại ({pos[0]}, {pos[1]}) trong cửa sổ Roblox.")
-            if dry_run:
-                return True
-            # Bấm rồi đọc lại màn hình: nếu chữ vẫn nằm đúng chỗ cũ tức là chưa
-            # chuyển màn hình (vd cú bấm đầu chỉ làm Roblox nhận focus) -> bấm lại.
-            for attempt in range(1, 4):
-                if mode == "background":
-                    click_background(hwnd, *pos)
-                else:
-                    click_foreground(hwnd, *pos)
-                time.sleep(1.5)
-                after = find_text(read_lines(capture_window(hwnd)), text)
-                if not after or abs(after[0] - pos[0]) > 5 or abs(after[1] - pos[1]) > 5:
-                    log(f"Đã bấm '{text}' ({mode}), màn hình đã chuyển.")
-                    break
-                log(f"Lần {attempt}: màn hình chưa đổi, bấm lại...")
-            else:
-                log(f"Đã bấm '{text}' 3 lần nhưng màn hình không đổi.")
-                return False
-            if restored:
-                time.sleep(0.5)
-                user32.ShowWindow(hwnd, SW_MINIMIZE)  # thu nhỏ lại như lúc đầu
-            return True
+            return hwnd, img, pos
         time.sleep(1)
-
     log(f"Không thấy chữ '{text}' sau {timeout:g} giây.")
+    return hwnd, None, None
+
+
+def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=False, state=None):
+    """Chờ chữ `text` xuất hiện trong cửa sổ Roblox rồi bấm.
+    Trả về True nếu đã bấm (hoặc đã thấy, khi dry_run)."""
+    hwnd, img, pos = wait_for_text(text, timeout, log, state)
+    if not pos:
+        return False
+    if dry_run:
+        return True
+    # Bấm rồi chụp lại màn hình. Coi là bấm được nếu chữ biến mất/đổi chỗ, hoặc
+    # màn hình đổi rõ rệt (vd mở danh sách chọn ngày mà chữ "Date" vẫn nằm yên).
+    # Nếu không đổi gì (vd cú bấm đầu chỉ làm Roblox nhận focus) -> bấm lại.
+    for attempt in range(1, 4):
+        if mode == "background":
+            click_background(hwnd, *pos)
+        else:
+            click_foreground(hwnd, *pos)
+        time.sleep(1.5)
+        try:
+            after_img = capture_window(hwnd)
+        except RuntimeError:
+            log(f"Đã bấm '{text}' ({mode}), cửa sổ đã thay đổi.")
+            return True
+        after = find_text(read_lines(after_img), text)
+        moved = not after or abs(after[0] - pos[0]) > 5 or abs(after[1] - pos[1]) > 5
+        if moved or screen_changed(img, after_img):
+            log(f"Đã bấm '{text}' ({mode}), màn hình đã đổi.")
+            return True
+        log(f"Lần {attempt}: màn hình chưa đổi, bấm lại...")
+    log(f"Đã bấm '{text}' 3 lần nhưng màn hình không đổi.")
     return False
+
+
+def ocr_scroll_to(anchor, target, timeout=30, log=print, dry_run=False, state=None,
+                  max_scrolls=60):
+    """Tìm chữ `anchor` (vd "2020"), để chuột thật tại đó rồi lăn LÊN từng nấc cho tới khi
+    thấy chữ `target` (vd "2013"). Chuột được để nguyên tại chỗ, Roblox được để ở trước.
+    Trả về True nếu đã thấy `target`."""
+    hwnd, img, pos = wait_for_text(anchor, timeout, log, state)
+    if not pos:
+        return False
+    lines = read_lines(img)
+    if dry_run:
+        return True
+    move_mouse_to(hwnd, *pos)
+    log(f"Đã để chuột tại '{anchor}', lăn lên tới '{target}'...")
+    for _ in range(max_scrolls):
+        found = find_text(lines, target)
+        if found:
+            log(f"Đã thấy '{target}' tại ({found[0]}, {found[1]}).")
+            return True
+        _send_wheel(1)  # lăn lên một nấc
+        time.sleep(0.4)  # chờ danh sách lăn xong
+        lines = read_lines(capture_window(hwnd))
+    if find_text(lines, target):
+        log(f"Đã thấy '{target}'.")
+        return True
+    log(f"Lăn {max_scrolls} nấc mà không thấy '{target}'.")
+    return False
+
+
+def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False):
+    """Chạy lần lượt các bước, dừng ở bước đầu tiên thất bại. Mỗi bước là:
+       ("click", chữ)          hoặc một chuỗi: tìm chữ rồi bấm
+       ("scroll", từ, đến)     để chuột tại chữ `từ`, lăn tới khi thấy chữ `đến`
+    Nếu Roblox lúc đầu bị thu nhỏ thì thu nhỏ lại khi xong, trừ khi bước cuối là lăn
+    (lúc đó Roblox và chuột được để nguyên để bấm tiếp bằng tay).
+    Trả về True nếu mọi bước đều xong."""
+    steps = [("click", s) if isinstance(s, str) else tuple(s) for s in steps]
+    state = {}
+    ok = True
+    for i, step in enumerate(steps):
+        log(f"--- Bước {i + 1}/{len(steps)}: {step[0]} {' -> '.join(step[1:])}")
+        if step[0] == "scroll":
+            ok = ocr_scroll_to(step[1], step[2], timeout, log, dry_run, state)
+        else:
+            ok = ocr_find_and_click(step[1], timeout, mode, log, dry_run, state)
+        if not ok:
+            break
+    if state.get("restored") and not dry_run and not (ok and steps[-1][0] == "scroll"):
+        hwnd = find_roblox_window()
+        if hwnd:
+            time.sleep(0.5)
+            user32.ShowWindow(hwnd, SW_MINIMIZE)  # thu nhỏ lại như lúc đầu
+    return ok
+
+
+class _StepAction(argparse.Action):
+    """Gom --text và --scroll vào một danh sách bước, giữ đúng thứ tự gõ trên dòng lệnh."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        steps = list(getattr(namespace, "steps", None) or [])
+        if self.dest == "scroll":
+            if ":" not in values:
+                parser.error("--scroll cần dạng TỪ:ĐẾN, vd --scroll 2020:2013")
+            a, b = (v.strip() for v in values.split(":", 1))
+            steps.append(("scroll", a, b))
+        else:
+            steps.append(("click", values))
+        namespace.steps = steps
 
 
 def main():
     parser = argparse.ArgumentParser(description="Bấm nút trong Roblox bằng cách đọc chữ (OCR)")
-    parser.add_argument("--text", default="Create Account", help="Chữ trên nút cần bấm")
+    parser.set_defaults(steps=None)
+    parser.add_argument("--text", action=_StepAction,
+                        help="Chữ trên nút cần bấm. Lặp lại nhiều lần để bấm lần lượt, "
+                             "vd: --text \"Create Account\" --text \"Date\" (mặc định: Create Account)")
+    parser.add_argument("--scroll", action=_StepAction, metavar="TỪ:ĐẾN",
+                        help="Để chuột tại chữ TỪ rồi lăn tới khi thấy chữ ĐẾN, vd --scroll 2020:2013. "
+                             "Chạy theo đúng thứ tự cùng các --text")
     parser.add_argument("--mode", choices=["background", "foreground"], default="foreground",
                         help="foreground: chuột thật, chớp nhanh rồi trả lại (dùng được với Roblox); "
                              "background: bấm ngầm (Roblox Player bỏ qua kiểu này)")
@@ -426,7 +551,7 @@ def main():
                 print(f"  ({int(x + w / 2):4d}, {int(y + h / 2):4d})  {text}")
         return
 
-    ok = ocr_find_and_click(args.text, args.timeout, args.mode)
+    ok = run_steps(args.steps or ["Create Account"], args.timeout, args.mode)
     sys.exit(0 if ok else 2)
 
 

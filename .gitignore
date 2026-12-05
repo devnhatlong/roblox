@@ -1,3 +1,5 @@
 __pycache__/
 *.pyc
 .venv/
+# chứa tên + mật khẩu tài khoản đã tạo
+accounts_created.txt

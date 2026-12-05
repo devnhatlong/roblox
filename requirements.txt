@@ -1,0 +1,4 @@
+pyautogui>=0.9.54
+opencv-python>=4.8
+pillow>=10.0
+winocr>=0.0.15

@@ -37,8 +37,10 @@ USED_PATH = core._used_path(core.DEFAULT_NAMES)
 CREATED_PATH = os.path.join(APP_DIR, "accounts_created.txt")
 TAKEN_PATH = core._taken_path(core.DEFAULT_NAMES)  # names_taken.txt: tên đã tồn tại
 
-# Bước "bấm Create Account dưới cùng": qua được bước này là tài khoản đã được tạo.
-CREATE_STEP = core.DEFAULT_FLOW.index(("click", "Create Account#-1"))
+# Bước chờ popup "Stay in the game" sau khi bấm Create Account: qua được bước này là tài khoản
+# đã thực sự được tạo.
+CREATE_STEP = next(i for i, s in enumerate(core.DEFAULT_FLOW)
+                   if s[0] == "wait" and "Stay in the game" in s[1])
 # Bước gõ username: tên bị báo đã tồn tại thì tên kế tiếp chạy tiếp từ bước này (form vẫn mở).
 TYPE_STEP = next(i for i, s in enumerate(core.DEFAULT_FLOW) if s[0] == "type")
 
@@ -51,11 +53,15 @@ STEP_NAMES = {
     "close": "Đóng popup", "try": "Thử bấm", "done_if": "Kiểm tra", "open_url": "Mở web",
     "type_username": "Gõ tên (web)", "password_tab": "Tab + mật khẩu",
     "click_rightmost": "Bấm biểu tượng", "roblox": "Về Roblox", "click_back": "Bấm xác nhận",
+    "close_roblox": "Tắt Roblox", "wait": "Chờ",
 }
 
 
 def step_text(step):
-    kind, args = step[0], [a for a in step[1:] if a not in ("up", "down") and not a.isdigit()]
+    kind, args = step[0], [a for a in step[1:] if a not in ("up", "down")]
+    if kind in ("click_back", "close", "wait"):
+        args = [a for a in args if not a.isdigit()]  # số giây / số bước, không cần hiện
+    args = [a.replace("|", " / ") for a in args]
     return f"{STEP_NAMES.get(kind, kind)}  {' → '.join(args)}".strip()
 
 
@@ -368,6 +374,7 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(qta.icon("fa6s.robot", color=C["accent"]))
         self.resize(1200, 830)
         self.setMinimumSize(980, 640)
+        self._code_mtime = self._code_time()  # để biết code bị sửa sau khi app đã mở
         self.worker = None
         self.accounts = []
         self.started_at = None
@@ -742,6 +749,7 @@ class MainWindow(QMainWindow):
         if self.state != "idle" or not self.resume:
             return
         row, _ = self.resume
+        self._warn_if_code_changed()
         self._start_worker(self.accounts[row:], offset=row,
                            start_at=self.resume_step.currentIndex())
 
@@ -885,12 +893,23 @@ class MainWindow(QMainWindow):
         elif hid == 3:
             self.stop()
 
+    @staticmethod
+    def _code_time():
+        return max(os.path.getmtime(p) for p in (core.__file__, os.path.abspath(__file__)))
+
+    def _warn_if_code_changed(self):
+        """Python chỉ đọc code lúc mở app: code sửa sau đó thì app vẫn chạy bản cũ."""
+        if self._code_time() > self._code_mtime:
+            self.log("Lỗi: code đã được cập nhật nhưng app vẫn chạy bản cũ. "
+                     "Hãy đóng app rồi mở lại để dùng bản mới.")
+
     def start_or_resume(self):
         if self.state == "paused":
             self.toggle_pause()
             return
         if self.state != "idle":
             return
+        self._warn_if_code_changed()
         names, _ = self._load_accounts()
         if not names:
             self.log("Không có tài khoản nào để chạy.")

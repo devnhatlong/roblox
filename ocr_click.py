@@ -127,7 +127,7 @@ def _sleep(seconds):
         CONTROL.check()
 
 
-# Quy trình đầy đủ: tạo tài khoản, rồi đăng xuất (qua web nếu nút Log Out trong app không chạy).
+# Quy trình đầy đủ: tạo tài khoản, tắt Roblox, đăng xuất mọi phiên qua web, rồi mở lại Roblox.
 DEFAULT_FLOW = [
     ("click", "Create Account"),
     ("click", "Date"),
@@ -136,12 +136,10 @@ DEFAULT_FLOW = [
     ("type", "Don't use your real name"),
     ("password", "At least 8 characters"),
     ("click", "Create Account#-1"),
-    ("close", "Stay in the game"),
-    ("click", "More"),
-    ("scroll", "Marketplace", "Log Out", "down"),
-    ("click", "Log Out"),
-    ("try", "Log Out#3"),
-    ("done_if", "Create Account"),
+    # Popup "Stay in the game", hoặc màn hình Home (chữ "For you", nhãn "Unchecked" cạnh tên)
+    # hiện ra là tài khoản đã tạo xong: chờ một trong số đó rồi mới tắt Roblox.
+    ("wait", "Stay in the game|For you|Unchecked", "60"),
+    ("close_roblox",),
     ("open_url", "https://www.roblox.com/my/account#!/security"),
     ("type_username", "Username, email, or phone#-1"),
     ("password_tab",),
@@ -153,9 +151,9 @@ DEFAULT_FLOW = [
     ("click_rightmost", "Search"),
     ("click", "=Logout"),
     ("click_back", "Accept Risk", "2"),
-    ("roblox",),
-    ("try", "Log Out#3"),
-    ("done_if", "Create Account"),
+    ("roblox",),                    # mở lại Roblox
+    # Màn hình Create Account hiện ra là đã thoát xong (chờ lâu vì app vừa mở lại).
+    ("wait", "Create Account", "90"),
 ]
 
 ROBLOX_PROCESSES = {"robloxplayerbeta.exe", "windows10universal.exe", "roblox.exe"}
@@ -214,6 +212,7 @@ kernel32.OpenProcess.restype = wintypes.HANDLE
 kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
                                                 ctypes.POINTER(wintypes.DWORD)]
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
 
 
 def enable_dpi_awareness():
@@ -227,7 +226,8 @@ def enable_dpi_awareness():
 
 
 # ---------------------------------------------------------------- tìm cửa sổ
-def _process_name(pid):
+def _process_path(pid):
+    """Đường dẫn file chạy của tiến trình `pid` (viết thường), hoặc "" nếu không đọc được."""
     h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not h:
         return ""
@@ -235,10 +235,38 @@ def _process_name(pid):
         buf = ctypes.create_unicode_buffer(1024)
         size = wintypes.DWORD(len(buf))
         if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
-            return buf.value.rsplit("\\", 1)[-1].lower()
+            return buf.value.lower()
         return ""
     finally:
         kernel32.CloseHandle(h)
+
+
+def _process_name(pid):
+    return _process_path(pid).rsplit("\\", 1)[-1]
+
+
+def _roblox_pids():
+    """Mọi tiến trình của Roblox: các file chạy trong thư mục cài app Roblox (RobloxPlayerBeta,
+    RobloxCrashHandler, gamelaunchhelper...)."""
+    psapi = ctypes.WinDLL("psapi")
+    arr = (wintypes.DWORD * 4096)()
+    needed = wintypes.DWORD()
+    if not psapi.EnumProcesses(arr, ctypes.sizeof(arr), ctypes.byref(needed)):
+        return []
+    pids = []
+    for pid in arr[:needed.value // ctypes.sizeof(wintypes.DWORD)]:
+        path = _process_path(pid)
+        if not path:
+            continue
+        # Bản Microsoft Store (GDK) nằm trong C:\XboxGames\Roblox\ (hoặc WindowsApps\
+        # ROBLOXCorporation.*); bản tải từ web
+        # nằm trong ...\Roblox\Versions\. (Không lấy theo chữ "roblox" chung chung để khỏi
+        # tắt nhầm python của chính tool này nếu nó nằm trong thư mục tên Roblox.)
+        if ("\\windowsapps\\robloxcorporation." in path or "\\roblox\\versions\\" in path
+                or "\\xboxgames\\roblox\\" in path
+                or path.endswith("\\robloxplayerbeta.exe")):
+            pids.append(pid)
+    return pids
 
 
 def _window_title(hwnd):
@@ -603,6 +631,30 @@ def select_all():
     _send_key(VK_CONTROL, flags=KEYEVENTF_KEYUP)
 
 
+def ctrl_key(vk):
+    """Nhấn Ctrl + phím `vk`."""
+    _send_key(VK_CONTROL)
+    _send_key(vk)
+    _send_key(vk, flags=KEYEVENTF_KEYUP)
+    _send_key(VK_CONTROL, flags=KEYEVENTF_KEYUP)
+
+
+# Phóng to trang web bấy nhiêu nấc (Edge/Chrome: 100% -> 110% -> 125% -> 150%) để chữ nhỏ
+# (vd link "Accept Risk...") to hơn, OCR đọc chắc hơn. 0 = để nguyên.
+BROWSER_ZOOM_STEPS = 2
+VK_OEM_PLUS, VK_0 = 0xBB, 0x30
+
+
+def set_browser_zoom(steps=BROWSER_ZOOM_STEPS):
+    """Đặt mức phóng to của trang đang mở: Ctrl+0 về 100% rồi Ctrl+'+' `steps` lần (trình duyệt
+    nhớ mức này theo trang web, nên luôn đặt lại từ 100% để lần nào cũng như nhau)."""
+    ctrl_key(VK_0)
+    time.sleep(0.15)
+    for _ in range(steps):
+        ctrl_key(VK_OEM_PLUS)
+        time.sleep(0.15)
+
+
 def type_text(text, delay=0.02):
     """Gõ chữ bằng bàn phím thật (từng ký tự Unicode) vào cửa sổ đang có focus."""
     for ch in text:
@@ -751,6 +803,107 @@ def wait_for_text(text, timeout, log=print, state=None):
     if img is not None and timeout >= 5:
         save_debug(img, text, log)
     return hwnd, None, None
+
+
+def wait_for_any(texts, timeout, log=print, state=None):
+    """Chờ tối đa `timeout` giây cho một trong các chữ `texts` hiện ra trong cửa sổ đang làm
+    việc. Trả về chữ thấy trước (theo thứ tự trong `texts`), hoặc None nếu hết giờ."""
+    state = state if state is not None else {}
+    deadline = _now() + timeout
+    while _now() < deadline:
+        hwnd = _target_window(state)
+        if not hwnd:
+            _sleep(1)
+            continue
+        try:
+            img = capture_window(hwnd)
+        except RuntimeError:
+            _sleep(0.5)
+            continue
+        if is_blank(img):
+            _sleep(1)
+            continue
+        lines = read_lines(img)
+        if _close_watched_popups(hwnd, img, lines, state, log):
+            continue
+        for zoom in (False, True):
+            if zoom:
+                lines = read_lines_zoom(img)
+            for t in texts:
+                if find_text(lines, t):
+                    log(f"Thấy '{t}'.")
+                    return t
+        _sleep(WAIT_POLL)
+    log(f"Không thấy chữ nào trong {texts} sau {timeout:g} giây.")
+    return None
+
+
+# Trước khi tắt Roblox chờ thêm bấy nhiêu giây (bước trước đã chờ popup "Stay in the game").
+CREATE_SETTLE = 1
+WM_CLOSE = 0x0010
+
+
+def close_roblox(log=print, settle=None):
+    """Tắt app Roblox: gửi lệnh đóng cửa sổ, chờ một chút rồi buộc tắt hẳn tiến trình (để lần
+    mở sau app đọc lại phiên đăng nhập từ đầu). Trả về True nếu đã tắt."""
+    _sleep(CREATE_SETTLE if settle is None else settle)
+    hwnd = find_roblox_window()
+    if hwnd:
+        log("Tắt Roblox...")
+        user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+        deadline = _now() + 8
+        while _now() < deadline and find_roblox_window():
+            _sleep(0.5)
+    # Tắt hẳn MỌI tiến trình Roblox (cả RobloxCrashHandler...): còn sót một cái là lần mở sau
+    # báo "This game is already running".
+    deadline = _now() + 15
+    while _now() < deadline:
+        pids = _roblox_pids()
+        if not pids:
+            log("Đã tắt hẳn Roblox.")
+            _sleep(ROBLOX_EXIT_SETTLE)
+            return True
+        for pid in pids:
+            h = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+            if h:
+                kernel32.TerminateProcess(h, 1)
+                kernel32.CloseHandle(h)
+        _sleep(0.5)
+    log(f"Không tắt hẳn được Roblox (còn tiến trình {_roblox_pids()}).")
+    return False
+
+
+# Tắt Roblox xong chờ thêm bấy nhiêu giây cho Windows dọn xong rồi mới mở lại.
+ROBLOX_EXIT_SETTLE = 3
+PROCESS_TERMINATE = 0x0001
+# Chữ trên hộp lỗi khi mở Roblox lúc bản trước chưa tắt hẳn.
+ALREADY_RUNNING = ["already running", "Something went wrong launching"]
+
+
+def open_roblox_and_wait(log=print):
+    """Mở app Roblox rồi chờ cửa sổ hiện ra (tối đa LAUNCH_WAIT giây). Nếu hiện hộp lỗi
+    "This game is already running" thì tắt hẳn Roblox, chờ rồi mở lại (tối đa 3 lần).
+    Trả về HWND hoặc None."""
+    for attempt in range(1, 4):
+        launch_roblox(log)
+        deadline = _now() + LAUNCH_WAIT
+        hwnd = None
+        while _now() < deadline and not hwnd:
+            hwnd = find_roblox_window()
+            _sleep(1)
+        if not hwnd:
+            log(f"Roblox không mở sau {LAUNCH_WAIT} giây.")
+            return None
+        # Hộp lỗi hiện ngay trên màn hình khởi động: đọc thử vài giây đầu.
+        found = wait_for_any(ALREADY_RUNNING + ["Create Account", "Log In", "More"], 15,
+                             log=lambda *_: None)
+        if found not in ALREADY_RUNNING:
+            return find_roblox_window() or hwnd
+        log(f"Roblox báo 'game is already running' (lần {attempt}): tắt hẳn rồi mở lại...")
+        close_roblox(log, settle=0)
+        _sleep(3)
+    log("Không mở lại được Roblox.")
+    return None
 
 
 DEBUG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debug")
@@ -1177,6 +1330,10 @@ def open_url(url, log=print, dry_run=False, state=None, wait=30, title_hint="rob
         user32.ShowWindow(hwnd, SW_RESTORE)
     bring_to_front(hwnd)
     log(f"Đã mở trình duyệt: {_window_title(hwnd)}")
+    if BROWSER_ZOOM_STEPS:
+        _sleep(0.3)
+        set_browser_zoom()
+        log(f"Phóng to trang web {BROWSER_ZOOM_STEPS} nấc.")
     _sleep(3)  # chờ trang tải
     return True
 
@@ -1205,6 +1362,9 @@ def press_tab_and_type(value, log=print, dry_run=False, state=None, secret=False
     return True
 
 
+MENU_SETTLE = 1.0
+
+
 def ocr_click_rightmost(text, timeout=30, log=print, dry_run=False, state=None):
     """Bấm biểu tượng ngoài cùng bên phải cùng hàng với chữ `text` (vd bánh răng trên thanh
     đầu trang, lấy mốc là ô "Search"). Trả về True nếu đã bấm và màn hình đổi."""
@@ -1226,6 +1386,9 @@ def ocr_click_rightmost(text, timeout=30, log=print, dry_run=False, state=None):
                                              threshold=0.0005)
         if changed:
             log("Đã bấm, màn hình đã đổi.")
+            # Menu vừa bung ra còn chạy hiệu ứng: bấm ngay vào mục trong menu hay bị hụt
+            # (menu đóng mà không làm gì). Chờ một chút cho menu đứng yên.
+            _sleep(MENU_SETTLE)
             return True
         img = after
         log(f"Lần {attempt}: màn hình chưa đổi, bấm lại...")
@@ -1284,6 +1447,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
        ("type_username", chữ)  bấm vào ô có chữ đó rồi gõ tên tài khoản vừa tạo
        ("click_rightmost", chữ) bấm biểu tượng ngoài cùng bên phải cùng hàng với chữ đó
        ("click_back", chữ, n)  bấm chữ đó; chưa hiện thì làm lại n bước bấm ngay trước rồi tìm lại
+       ("wait", "A|B"[, giây]) chờ chữ A hoặc B hiện ra (không bấm)
+       ("close_roblox",)       tắt hẳn app Roblox; ("roblox",) sau đó sẽ mở lại
        ("password_tab",)       nhấn Tab sang ô kế tiếp rồi gõ PASSWORD
        ("roblox",)             quay lại làm việc trên cửa sổ Roblox
     Nếu Roblox lúc đầu bị thu nhỏ thì thu nhỏ lại khi xong, trừ khi bước cuối là lăn
@@ -1346,15 +1511,33 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 log("Bước trước không có tác dụng: chưa xong, chạy tiếp ngay.")
                 ok = True
                 continue
-            _, _, pos = wait_for_text(step[1], DONE_WAIT, log, state)
+            if len(step) > 2:
+                # ("done_if", chữ_xong, chữ_chưa_xong): chờ một trong hai chữ hiện ra.
+                found = wait_for_any([step[1], step[2]], LAUNCH_WAIT, log, state)
+                if found == step[2]:
+                    # Thấy chữ "chưa xong" có thể là màn hình đang chuyển: chờ thêm xem chữ
+                    # "xong" có hiện ra không rồi mới kết luận.
+                    log(f"Thấy '{step[2]}', chờ thêm {DONE_WAIT}s xem có '{step[1]}' không...")
+                    found = wait_for_any([step[1]], DONE_WAIT, log, state) or found
+                pos = found == step[1]
+            else:
+                _, _, pos = wait_for_text(step[1], DONE_WAIT, log, state)
             if pos:
                 log(f"Thấy '{step[1]}': đã xong, bỏ qua các bước còn lại.")
                 break
             log("Chưa xong, chạy tiếp các bước sau.")
             ok = True
+        elif step[0] == "wait":
+            # "A|B|C": chờ chữ nào hiện trước cũng được.
+            wait = int(step[2]) if len(step) > 2 else timeout
+            ok = dry_run or bool(wait_for_any(step[1].split("|"), wait, log, state))
+        elif step[0] == "close_roblox":
+            ok = dry_run or close_roblox(log)
         elif step[0] == "roblox":
             state.pop("window", None)
             hwnd = find_roblox_window()
+            if not hwnd and not dry_run:
+                hwnd = open_roblox_and_wait(log)
             if hwnd and not dry_run:
                 if user32.IsIconic(hwnd):
                     user32.ShowWindow(hwnd, SW_RESTORE)
@@ -1374,7 +1557,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
         elif step[0] == "type_username":
             ok = ocr_type_username(step[1], names_path, timeout, log, dry_run, state)
         elif step[0] == "close":
-            ok = ocr_close_popup(step[1], POPUP_WAIT, log, dry_run, state)
+            wait = int(step[2]) if len(step) > 2 else POPUP_WAIT
+            ok = ocr_close_popup(step[1], wait, log, dry_run, state)
         elif step[0] == "password":
             ok = ocr_find_and_type(step[1], password, timeout, log, dry_run, state, secret=True)
         else:

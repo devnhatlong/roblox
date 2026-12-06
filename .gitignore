@@ -5,3 +5,7 @@ __pycache__/
 accounts_created.txt
 # ảnh chụp lúc không tìm thấy chữ
 debug/
+# bản đóng gói exe
+build/
+dist/
+*.spec

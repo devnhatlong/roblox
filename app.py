@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 
 import ocr_click as core
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
+APP_DIR = core.BASE_DIR  # cạnh file .py, hoặc cạnh file .exe khi chạy bản đóng gói
 USED_PATH = core._used_path(core.DEFAULT_NAMES)
 CREATED_PATH = os.path.join(APP_DIR, "accounts_created.txt")
 TAKEN_PATH = core._taken_path(core.DEFAULT_NAMES)  # names_taken.txt: tên đã tồn tại
@@ -53,7 +53,9 @@ STEP_NAMES = {
     "close": "Đóng popup", "try": "Thử bấm", "done_if": "Kiểm tra", "open_url": "Mở web",
     "type_username": "Gõ tên (web)", "password_tab": "Tab + mật khẩu",
     "click_rightmost": "Bấm biểu tượng", "roblox": "Về Roblox", "click_back": "Bấm xác nhận",
-    "close_roblox": "Tắt Roblox", "wait": "Chờ",
+    "close_roblox": "Tắt Roblox", "wait": "Chờ", "close_tab": "Đóng web",
+    "click_once": "Bấm 1 lần", "wait_gone": "Chờ tắt",
+    "click_if": "Bấm nếu có", "dismiss_cookie": "Tắt thanh cookie",
 }
 
 
@@ -61,7 +63,11 @@ def step_text(step):
     kind, args = step[0], [a for a in step[1:] if a not in ("up", "down")]
     if kind == "scroll":
         args = list(step[1:3])  # bỏ hướng lăn và số nấc
-    if kind in ("click_back", "close", "wait"):
+    elif kind == "click_back":
+        args = [step[1]]  # bỏ số bước làm lại và các chữ "đã xong"
+    elif kind == "dismiss_cookie":
+        args = []
+    if kind in ("click_back", "close", "wait", "wait_gone", "click_if"):
         args = [a for a in args if not a.isdigit()]  # số giây / số bước, không cần hiện
     args = [a.replace("|", " / ") for a in args]
     return f"{STEP_NAMES.get(kind, kind)}  {' → '.join(args)}".strip()
@@ -179,6 +185,7 @@ class RunWorker(QThread):
         core.CONTROL.reset()
         result, last_row, last_step = "finished", -1, -1
         next_start = self.start_at
+        replace = None  # tên vừa bị trùng, đang nằm trong ô Username của form đang mở
         try:
             k = -1
             while k + 1 < len(self.accounts):
@@ -186,6 +193,7 @@ class RunWorker(QThread):
                 name = self.accounts[k]
                 row = self.offset + k
                 start, next_start = next_start, 0
+                replace_name, replace = replace, None
                 core.CONTROL.check()
                 # Chạy tiếp từ sau bước tạo tài khoản: tài khoản này đã được tạo và ghi lại rồi.
                 self._name, self._created = name, start > CREATE_STEP
@@ -199,7 +207,8 @@ class RunWorker(QThread):
                         ok = core.run_steps(core.DEFAULT_FLOW, timeout=self.timeout,
                                             mode="foreground", log=self.log.emit, username=name,
                                             password=self.password, on_step=self._on_step,
-                                            start_at=start, info=info)
+                                            start_at=start, info=info,
+                                            replace_name=replace_name if start else None)
                     except core.StopRequested:
                         last_row, last_step = row, info.get("current_step", start)
                         self.account_finished.emit(row, "created" if self._created else "stopped")
@@ -226,6 +235,7 @@ class RunWorker(QThread):
                     if k + 1 < len(self.accounts):
                         self.log.emit(f"→ Đổi sang tên kế tiếp: {self.accounts[k + 1]}")
                         next_start = info["failed_step"]
+                        replace = name
                         continue
                     self.log.emit("Không còn tên nào để thử.")
                     result = "error"
@@ -665,6 +675,16 @@ class MainWindow(QMainWindow):
         h.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         lay.addWidget(self.table)
+        # nút mở file các tài khoản đã tạo (tên:mật khẩu), đặt trên hàng tiêu đề của thẻ
+        open_btn = QPushButton(qta.icon("fa6s.file-lines", color=C["muted"]),
+                               " Tài khoản đã tạo")
+        open_btn.setObjectName("flat")
+        open_btn.setToolTip(f"Mở {os.path.basename(CREATED_PATH)} (mỗi dòng: tên:mật khẩu)")
+        open_btn.clicked.connect(self._open_created)
+        tools = QHBoxLayout()
+        tools.addStretch()
+        tools.addWidget(open_btn)
+        lay.itemAt(0).layout().addLayout(tools)
         split.addWidget(frame)
 
         # --- log
@@ -822,6 +842,13 @@ class MainWindow(QMainWindow):
         item.setForeground(QColor(color if status != "wait" else C["muted"]))
         self.table.setItem(row, 2, item)
 
+    def _open_created(self):
+        """Mở file accounts_created.txt bằng trình soạn thảo mặc định (vd Notepad)."""
+        if not os.path.exists(CREATED_PATH):
+            self.log("Chưa có tài khoản nào được tạo.")
+            return
+        os.startfile(CREATED_PATH)
+
     def _toggle_password(self):
         hidden = self.password.echoMode() == QLineEdit.Password
         self.password.setEchoMode(QLineEdit.Normal if hidden else QLineEdit.Password)
@@ -897,6 +924,8 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _code_time():
+        if getattr(sys, "frozen", False):
+            return 0  # bản .exe: code không đổi được
         return max(os.path.getmtime(p) for p in (core.__file__, os.path.abspath(__file__)))
 
     def _warn_if_code_changed(self):
@@ -1054,7 +1083,24 @@ def checkmark_style():
     return f"QCheckBox::indicator:checked {{ image: url({url}); }}\n"
 
 
+def selftest():
+    """`--selftest`: thử OCR (vd trong bản .exe) rồi ghi kết quả ra selftest.txt cạnh app."""
+    from PIL import Image, ImageDraw, ImageFont
+    img = Image.new("RGB", (420, 90), "white")
+    ImageDraw.Draw(img).text((20, 25), "Create Account", fill="black",
+                             font=ImageFont.truetype("arial.ttf", 36))
+    try:
+        result = f"OK: {[t for t, _ in core.read_lines(img)]}"
+    except Exception as e:
+        result = f"LỖI: {e!r}"
+    with open(os.path.join(APP_DIR, "selftest.txt"), "w", encoding="utf-8") as f:
+        f.write(result + "\n")
+
+
 def main():
+    if "--selftest" in sys.argv:
+        selftest()
+        return
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setPalette(dark_palette())

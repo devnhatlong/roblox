@@ -46,6 +46,11 @@ from ctypes import wintypes
 
 from PIL import Image
 
+# Thư mục chứa dữ liệu (names.txt, names_used.txt, debug/...): cạnh file .py, hoặc cạnh file
+# .exe khi chạy bản đóng gói (PyInstaller giải nén code vào thư mục tạm).
+BASE_DIR = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+            else os.path.dirname(os.path.abspath(__file__)))
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -141,16 +146,26 @@ DEFAULT_FLOW = [
     ("wait", "Stay in the game|For you|Unchecked", "60"),
     ("close_roblox",),
     ("open_url", "https://www.roblox.com/my/account#!/security"),
-    ("type_username", "Username, email, or phone#-1"),
-    ("password_tab",),
-    ("click", "Sign in#-1"),
+    # Cửa sổ ẩn danh luôn hiện thanh cookie ở cuối trang: bấm 1 lần vào chỗ trống trên trang
+    # (tiêu đề form đăng nhập) là thanh tự tắt, rồi mới nhập tên và mật khẩu.
+    ("dismiss_cookie", "Login to Roblox|=Sign in#1"),
+    # Trang đăng nhập có 2 kiểu: "Sign in" (ô "Username, email, or phone", nút "Sign in") và
+    # "Login to Roblox" (ô "Username/Email/Phone", nút "Log In"): "A|B" nhận cả hai.
+    ("type_username", "Username, email, or phone#-1|Username/Email/Phone"),
+    # Bấm thẳng vào ô Password (chữ gợi ý trong ô, là dòng "Password" dưới cùng; kiểu "Sign in"
+    # còn có dòng nhãn ở trên) rồi gõ mật khẩu. Không dùng Tab: có lúc Tab không sang ô.
+    ("password", "=Password#-1"),
+    # Nút đăng nhập: "Sign in" hoặc "Log In" (coi là cùng chữ), lấy dòng dưới cùng ghi đúng
+    # chữ đó (trên nó là tiêu đề "Sign in"; không lấy "Other sign-in options").
+    ("click", "=Log In#-1"),
     # "Very Secure" chỉ có ở trang Security: chờ trang đó tải xong rồi mới lăn.
     ("scroll", "Very Secure", "Log Out of All Other Sessions", "down"),
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),          # nút đỏ trong popup; "=" để không nhầm sang nút lớn
-    ("click_rightmost", "Search"),
-    ("click", "=Logout"),
-    ("click_back", "Accept Risk", "2"),
+    # Chờ hộp xác nhận tắt (đã đăng xuất các phiên khác, gồm phiên của app Roblox) rồi đóng
+    # luôn web: cửa sổ ẩn danh đóng là phiên web cũng hết, không cần đăng xuất trên web.
+    ("wait_gone", "logged out of all other sessions", "15"),
+    ("close_tab",),
     ("roblox",),                    # mở lại Roblox
     # Màn hình Create Account hiện ra là đã thoát xong (chờ lâu vì app vừa mở lại).
     ("wait", "Create Account", "90"),
@@ -373,6 +388,29 @@ def screen_changed(before, after, threshold=0.01):
     return changed > threshold * before.width * before.height
 
 
+def wait_screen_stable(hwnd, quiet=1.0, timeout=12, threshold=0.002):
+    """Chờ cửa sổ `hwnd` đứng yên (không đổi trong `quiet` giây liền), tối đa `timeout` giây,
+    vd chờ trang web tải xong / phóng to xong rồi mới đọc vị trí chữ để bấm."""
+    deadline = time.time() + timeout
+    try:
+        prev = capture_window(hwnd)
+    except RuntimeError:
+        return False
+    still_since = time.time()
+    while time.time() < deadline:
+        _sleep(0.25)
+        try:
+            cur = capture_window(hwnd)
+        except RuntimeError:
+            return False
+        if screen_changed(prev, cur, threshold):
+            still_since = time.time()
+        elif time.time() - still_since >= quiet:
+            return True
+        prev = cur
+    return False
+
+
 # ---------------------------------------------------------------- đọc chữ
 def _norm(s):
     return re.sub(r"[^a-z0-9]", "", s.lower())
@@ -438,7 +476,14 @@ def find_text(lines, target):
 def find_text_box(lines, target):
     """Giống find_text nhưng trả về khung chữ (x, y, w, h) hoặc None.
     Bắt đầu `target` bằng "=" (vd "=Log Out") để CHỈ nhận dòng ghi đúng chữ đó, không lấy
-    tạm dòng có chứa nó (vd không nhầm sang nút "Log Out of All Other Sessions")."""
+    tạm dòng có chứa nó (vd không nhầm sang nút "Log Out of All Other Sessions").
+    "A|B": thử A trước, không thấy thì thử B (vd hai kiểu trang đăng nhập của Roblox)."""
+    if "|" in target:
+        for alt in target.split("|"):
+            box = find_text_box(lines, alt)
+            if box:
+                return box
+        return None
     exact_only = target.startswith("=")
     target, index = _split_index(target.lstrip("="))
     targets = [_norm(t) for t in TEXT_ALIASES.get(target.lower().strip(), [target])]
@@ -617,7 +662,19 @@ KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x2, 0x4
 VK_CONTROL, VK_A = 0x11, 0x41
 
 
+KEYEVENTF_EXTENDEDKEY, KEYEVENTF_SCANCODE = 0x1, 0x8
+# Phím nằm ở cụm phím mở rộng (cần cờ EXTENDEDKEY khi gửi bằng scan code).
+_EXTENDED_VKS = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E}
+
+
 def _send_key(vk=0, scan=0, flags=0):
+    """Gửi một phím. Phím thường (không phải ký tự Unicode) được gửi kèm scan code như bàn
+    phím thật: app Roblox bỏ qua phím chỉ có mã ảo (vd Backspace, End không có tác dụng)."""
+    if vk and not scan and not flags & KEYEVENTF_UNICODE:
+        scan = user32.MapVirtualKeyW(vk, 0)  # MAPVK_VK_TO_VSC
+        flags |= KEYEVENTF_SCANCODE
+        if vk in _EXTENDED_VKS:
+            flags |= KEYEVENTF_EXTENDEDKEY
     inp = _INPUT(type=1)
     inp.ki.wVk, inp.ki.wScan, inp.ki.dwFlags = vk, scan, flags
     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
@@ -631,6 +688,29 @@ def select_all():
     _send_key(VK_CONTROL, flags=KEYEVENTF_KEYUP)
 
 
+VK_BACK, VK_END, VK_DELETE, VK_ESCAPE = 0x08, 0x23, 0x2E, 0x1B
+# Xoá ô bằng bấy nhiêu lần Backspace và Delete (đủ cho tên/mật khẩu dài nhất hay gặp).
+CLEAR_BACKSPACES = 40
+
+
+def _tap(vk):
+    _send_key(vk)
+    _send_key(vk, flags=KEYEVENTF_KEYUP)
+
+
+def clear_field(count=CLEAR_BACKSPACES):
+    """Xoá sạch ô đang có focus: Ctrl+A (trình duyệt), rồi End, Backspace và Delete nhiều lần
+    (ô nhập của Roblox không nhận Ctrl+A: chữ mới bị chèn vào giữa chữ cũ). Có cả Delete để
+    xoá được phần chữ bên phải con trỏ nếu End không đưa được con trỏ về cuối."""
+    select_all()
+    _tap(VK_END)
+    for _ in range(count):
+        _tap(VK_BACK)
+        _tap(VK_DELETE)
+        time.sleep(0.004)
+    time.sleep(0.05)
+
+
 def ctrl_key(vk):
     """Nhấn Ctrl + phím `vk`."""
     _send_key(VK_CONTROL)
@@ -641,7 +721,7 @@ def ctrl_key(vk):
 
 # Phóng to trang web bấy nhiêu nấc (Edge/Chrome: 100% -> 110% -> 125% -> 150%) để chữ nhỏ
 # (vd link "Accept Risk...") to hơn, OCR đọc chắc hơn. 0 = để nguyên.
-BROWSER_ZOOM_STEPS = 2
+BROWSER_ZOOM_STEPS = 0  # đã bỏ bước bấm link nhỏ "Accept Risk...", không cần phóng to nữa
 VK_OEM_PLUS, VK_0 = 0xBB, 0x30
 
 
@@ -845,6 +925,66 @@ def wait_for_any(texts, timeout, log=print, state=None):
     return None
 
 
+COOKIE_TEXT = "We use cookies"
+# Chỗ trống trên trang đăng nhập để bấm ra ngoài (tiêu đề form, không phải nút/link).
+LOGIN_SPOT = "Login to Roblox|=Sign in#1"
+
+
+def click_page_spot(spot, log=print, state=None):
+    """Bấm 1 lần vào chữ `spot` trên trang (bỏ vùng thanh trình duyệt phía trên, vì tiêu đề
+    tab "Log in to Roblox" trùng chữ). Dùng để bấm ra ngoài: tắt thanh cookie, đóng hộp gợi ý
+    "Use Passkey..." dưới ô tên. Trả về True nếu đã bấm."""
+    hwnd = _target_window(state or {})
+    try:
+        img = capture_window(hwnd)
+    except (RuntimeError, TypeError):
+        return False
+    top = img.height * 0.12
+    lines = [(t, b) for t, b in read_lines(img) if b[1] > top]
+    pos = find_text(lines, spot)
+    if not pos:
+        return False
+    click_foreground(hwnd, *pos)
+    return True
+
+
+def dismiss_cookie_banner(spot, log=print, state=None, wait=5):
+    """Có thanh cookie ("We use cookies...") thì bấm 1 lần vào chữ `spot` (chỗ không phải nút,
+    vd tiêu đề form đăng nhập): bấm ra ngoài là thanh tự tắt, không cần bấm Accept. Chờ thanh
+    tắt rồi trả về. Không thấy thanh / không tắt được cũng trả về True (chạy tiếp)."""
+    found = wait_for_any([COOKIE_TEXT], wait, lambda *_: None, state)
+    if not found:
+        log("Không có thanh cookie.")
+        return True
+    if not click_page_spot(spot, log, state):
+        log(f"Không thấy '{spot}' để bấm tắt thanh cookie.")
+        return True
+    if wait_text_gone(COOKIE_TEXT, 5, lambda *_: None, state):
+        log("Đã tắt thanh cookie.")
+    else:
+        log("Thanh cookie vẫn còn, chạy tiếp.")
+    return True
+
+
+def wait_text_gone(text, timeout, log=print, state=None):
+    """Chờ tối đa `timeout` giây cho chữ `text` biến mất khỏi cửa sổ đang làm việc (vd hộp
+    xác nhận đã tắt). Trả về True nếu chữ đã mất."""
+    deadline = _now() + timeout
+    while _now() < deadline:
+        hwnd = _target_window(state or {})
+        try:
+            img = capture_window(hwnd) if hwnd else None
+        except RuntimeError:
+            img = None
+        if img is not None and not find_text(read_lines(img), text) \
+                and not find_text(read_lines_zoom(img), text):
+            log(f"'{text}' đã tắt.")
+            return True
+        _sleep(WAIT_POLL)
+    log(f"'{text}' vẫn còn sau {timeout:g} giây.")
+    return False
+
+
 # Trước khi tắt Roblox chờ thêm bấy nhiêu giây (bước trước đã chờ popup "Stay in the game").
 CREATE_SETTLE = 1
 WM_CLOSE = 0x0010
@@ -922,7 +1062,12 @@ def open_roblox_and_wait(log=print):
         found = wait_for_any(ALREADY_RUNNING + ["Create Account", "Log In", "More"], 15,
                              log=lambda *_: None)
         if found not in ALREADY_RUNNING:
-            return find_roblox_window() or hwnd
+            hwnd = find_roblox_window() or hwnd
+            # App vừa mở: nút đã hiện nhưng có lúc chưa nhận bấm ngay. Chờ màn hình đứng yên
+            # thêm chút rồi mới cho bấm.
+            wait_screen_stable(hwnd, quiet=1.5, timeout=10)
+            _sleep(1.0)
+            return hwnd
         log(f"Roblox báo 'game is already running' (lần {attempt}): tắt hẳn rồi mở lại...")
         close_roblox(log, settle=0)
         _sleep(3)
@@ -930,7 +1075,7 @@ def open_roblox_and_wait(log=print):
     return None
 
 
-DEBUG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debug")
+DEBUG_DIR = os.path.join(BASE_DIR, "debug")
 
 
 def save_debug(img, text, log=print):
@@ -1017,6 +1162,20 @@ def _wait_screen_change(hwnd, before, timeout, threshold=0.01):
 FAST_SCROLL_NOTCHES = 25
 
 
+def _safe_notches(lines, target, notches):
+    """Số nấc lăn lượt này. Đích là một số (vd năm "2013"): lăn nhanh `notches` nấc khi còn
+    xa, gần tới thì giảm dần về 1 nấc để không lăn vượt quá (mỗi nấc ~ 1 năm). Đích là chữ
+    thường: luôn lăn `notches` nấc."""
+    if notches <= 1 or not target.isdigit():
+        return notches
+    t = int(target)
+    nums = [int(m) for text, _ in lines for m in re.findall(r"\b\d{4}\b", text)]
+    if not nums:
+        return 1  # chưa đọc được năm nào: lăn chậm cho chắc
+    dist = min(abs(n - t) for n in nums)
+    return max(1, min(notches, dist - 2))
+
+
 def ocr_scroll_to(anchor, target, timeout=30, log=print, dry_run=False, state=None,
                   max_scrolls=60, direction="up", notches=1):
     """Tìm chữ `anchor` (vd "2020"), để chuột thật tại đó rồi lăn (`direction`: "up" hoặc
@@ -1051,9 +1210,10 @@ def ocr_scroll_to(anchor, target, timeout=30, log=print, dry_run=False, state=No
         if found:
             log(f"Đã thấy '{target}' tại ({found[0]}, {found[1]}).")
             return True
-        for _ in range(notches):
+        n = _safe_notches(lines, target, notches)
+        for _ in range(n):
             _send_wheel(1 if up else -1)  # lăn một nấc
-            if notches > 1:
+            if n > 1:
                 _sleep(0.01)
         _sleep(0.4)  # chờ danh sách lăn xong
         lines = read_lines(capture_window(hwnd))
@@ -1120,7 +1280,7 @@ def ocr_close_popup(text, wait=POPUP_WAIT, log=print, dry_run=False, state=None)
     return False
 
 
-DEFAULT_NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "names.txt")
+DEFAULT_NAMES = os.path.join(BASE_DIR, "names.txt")
 
 
 def _used_path(path):
@@ -1170,8 +1330,7 @@ def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=N
         return True
 
     def do_type():
-        select_all()
-        _sleep(0.05)
+        clear_field()
         type_text(value)
 
     # Coi là gõ được nếu đọc thấy chữ đã gõ trong ô, hoặc chữ gợi ý `text` đã biến mất
@@ -1183,7 +1342,11 @@ def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=N
             lines = read_lines(capture_window(hwnd))
         except RuntimeError:
             lines = []
-        if (not secret and find_text(lines, value)) or not find_text(lines, text):
+        # Chữ gợi ý `text` còn đó nhưng ở chỗ khác: đó là dòng khác trùng chữ (vd nhãn
+        # "Username, email, or phone" phía trên ô), chữ gợi ý trong ô đã mất = đã gõ.
+        after = find_text(lines, text)
+        moved = after and (abs(after[0] - pos[0]) > 5 or abs(after[1] - pos[1]) > 5)
+        if (not secret and find_text(lines, value)) or not after or moved:
             log(f"Đã gõ '{shown}' vào ô '{text}'.")
             return True
         log(f"Lần {attempt}: chưa thấy chữ trong ô, thử lại...")
@@ -1193,7 +1356,8 @@ def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=N
 
 # Chữ Roblox hiện dưới ô Username khi tên không dùng được (đã có người dùng, không hợp lệ...).
 USERNAME_ERRORS = ["There are errors with the username", "This username is already in use",
-                   "Username not appropriate", "Username is already in use"]
+                   "Username not appropriate", "Username is already in use",
+                   "must be set first"]  # "Username must be set first" (OCR hay đọc sai chữ U)
 # Sau khi gõ tên, chờ bấy nhiêu giây để Roblox kiểm tra tên rồi mới đọc lỗi.
 NAME_CHECK_WAIT = 3.0
 
@@ -1294,6 +1458,8 @@ def ocr_type_username(text, names_path=DEFAULT_NAMES, timeout=30, log=print, dry
     if not name:
         log("Không biết tên tài khoản vừa tạo (names_used.txt trống).")
         return False
+    if state is not None:
+        state["last_name"] = name
     return ocr_find_and_type(text, name, timeout, log, dry_run, state)
 
 
@@ -1303,7 +1469,8 @@ BROWSER_PROCESSES = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "op
 
 
 def _browser_windows():
-    """Các cửa sổ trình duyệt đang hiện: list (hwnd, tiêu đề)."""
+    """Các cửa sổ trình duyệt chính đang hiện: list (hwnd, tiêu đề). Bỏ các cửa sổ phụ nhỏ
+    (Edge có cửa sổ phụ tí hon cùng tiêu đề trang: bắt nhầm nó thì chụp ra ảnh trống)."""
     found = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -1313,11 +1480,53 @@ def _browser_windows():
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
             title = _window_title(hwnd)
             if title and _process_name(pid.value) in BROWSER_PROCESSES:
-                found.append((hwnd, title))
+                r = wintypes.RECT()
+                user32.GetClientRect(hwnd, ctypes.byref(r))
+                if (r.right >= 400 and r.bottom >= 300) or user32.IsIconic(hwnd):
+                    found.append((hwnd, title))
         return True
 
     user32.EnumWindows(cb, 0)
     return found
+
+
+# Cờ mở cửa sổ ẩn danh của từng trình duyệt (theo tên file chạy).
+PRIVATE_FLAGS = {"msedge.exe": "--inprivate", "chrome.exe": "--incognito",
+                 "brave.exe": "--incognito", "browser.exe": "--incognito",
+                 "coccoc.exe": "--incognito", "vivaldi.exe": "--incognito",
+                 "opera.exe": "--private", "opera_gx.exe": "--private",
+                 "firefox.exe": "-private-window"}
+# Mở web bằng cửa sổ ẩn danh (không dùng đăng nhập/gợi ý đã lưu của trình duyệt).
+OPEN_PRIVATE = True
+
+
+def _default_browser_exe():
+    """Đường dẫn file chạy của trình duyệt mặc định (đọc registry), hoặc None."""
+    import shlex
+    import winreg
+    try:
+        key = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            prog_id = winreg.QueryValueEx(k, "ProgId")[0]
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"{prog_id}\shell\open\command") as k:
+            cmd = winreg.QueryValueEx(k, "")[0]
+        exe = shlex.split(cmd, posix=False)[0].strip('"')
+        return exe if os.path.exists(exe) else None
+    except OSError:
+        return None
+
+
+def _open_private(url, log=print):
+    """Mở `url` trong cửa sổ ẩn danh của trình duyệt mặc định. Trả về False nếu không biết
+    cách (trình duyệt lạ): người gọi mở theo cách thường."""
+    import subprocess
+    exe = _default_browser_exe()
+    flag = PRIVATE_FLAGS.get(os.path.basename(exe or "").lower())
+    if not flag:
+        return False
+    subprocess.Popen([exe, flag, url])
+    log(f"Mở {url} (cửa sổ ẩn danh) ...")
+    return True
 
 
 def open_url(url, log=print, dry_run=False, state=None, wait=30, title_hint="roblox"):
@@ -1329,8 +1538,12 @@ def open_url(url, log=print, dry_run=False, state=None, wait=30, title_hint="rob
     if dry_run:
         log(f"Sẽ mở {url}.")
         return True
-    log(f"Mở {url} ...")
-    webbrowser.open(url)
+    private = OPEN_PRIVATE and _open_private(url, log)
+    if not private:
+        log(f"Mở {url} ...")
+        webbrowser.open(url)
+    if state is not None:
+        state["private"] = private
     # Trình duyệt mở link ở cửa sổ nó đưa lên trước: chờ cửa sổ đang ở trước có tiêu đề
     # khớp (trang đã tải). Hết giờ mới lấy tạm một cửa sổ trình duyệt khác có tiêu đề khớp.
     deadline = _now() + wait
@@ -1354,11 +1567,58 @@ def open_url(url, log=print, dry_run=False, state=None, wait=30, title_hint="rob
         user32.ShowWindow(hwnd, SW_RESTORE)
     bring_to_front(hwnd)
     log(f"Đã mở trình duyệt: {_window_title(hwnd)}")
+    # Chờ nội dung trang hiện ra (form đăng nhập, hoặc trang Security nếu đã đăng nhập) rồi
+    # đứng yên hẳn mới đọc vị trí chữ để bấm (trang còn tải thì các ô có thể dời chỗ).
+    page = state if state is not None else {"window": hwnd}
+    wait_for_any(["Username, email, or phone", "Username/Email/Phone", "Very Secure",
+                  "Log Out of All Other"], wait, lambda *_: None, page)
+    wait_screen_stable(hwnd)
     if BROWSER_ZOOM_STEPS:
-        _sleep(0.3)
         set_browser_zoom()
         log(f"Phóng to trang web {BROWSER_ZOOM_STEPS} nấc.")
-    _sleep(3)  # chờ trang tải
+        _sleep(0.5)
+        wait_screen_stable(hwnd)
+    return True
+
+
+VK_W = 0x57
+
+
+def _is_private_window(hwnd):
+    """Cửa sổ trình duyệt ẩn danh? (Edge: "[InPrivate]", Chrome: "Incognito", Firefox:
+    "Private Browsing"...)"""
+    title = _window_title(hwnd).lower()
+    return any(k in title for k in ("inprivate", "incognito", "private browsing", "ẩn danh"))
+
+
+def close_browser_tab(log=print, state=None, title_hint="roblox"):
+    """Đóng tab đang mở trên cửa sổ trình duyệt đang làm việc (Ctrl+W), chỉ khi tab đó là
+    trang Roblox (tiêu đề cửa sổ chứa `title_hint`), để không đóng nhầm tab khác.
+    Luôn trả về True: không đóng được tab cũng không ảnh hưởng các bước sau."""
+    hwnd = (state or {}).get("window") or find_browser_window(title_hint)
+    if not hwnd or not user32.IsWindow(hwnd):
+        log("Không thấy cửa sổ trình duyệt: bỏ qua đóng tab.")
+        return True
+    if title_hint not in _window_title(hwnd).lower():
+        log(f"Tab đang mở không phải trang Roblox ({_window_title(hwnd)}): không đóng.")
+        return True
+    if (state or {}).get("private") or _is_private_window(hwnd):
+        # Cửa sổ ẩn danh: đóng cả cửa sổ. Phiên đăng nhập ẩn danh chỉ hết khi đóng hết cửa sổ
+        # ẩn danh; chỉ đóng tab thì lần mở sau vẫn đang đăng nhập tài khoản cũ.
+        user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+        _sleep(1.0)
+        log("Đã đóng cửa sổ ẩn danh.")
+        if state is not None:
+            state.pop("window", None)
+        return True
+    if user32.GetForegroundWindow() != hwnd:
+        bring_to_front(hwnd)
+        _sleep(0.3)
+    ctrl_key(VK_W)
+    _sleep(0.5)
+    log("Đã đóng tab Roblox.")
+    if state is not None:
+        state.pop("window", None)
     return True
 
 
@@ -1379,8 +1639,7 @@ def press_tab_and_type(value, log=print, dry_run=False, state=None, secret=False
     _send_key(VK_TAB)
     _send_key(VK_TAB, flags=KEYEVENTF_KEYUP)
     _sleep(0.3)
-    select_all()
-    _sleep(0.05)
+    clear_field()
     type_text(value)
     log(f"Đã nhấn Tab và gõ '{shown}'.")
     return True
@@ -1431,16 +1690,20 @@ def find_browser_window(title_hint="roblox"):
 
 
 # Bước "click_back": chờ chữ bấy nhiêu giây, không thấy thì làm lại các bước trước đó.
-REDO_WAIT = 8
+REDO_WAIT = 20  # hộp "Accept Risk" có lúc hiện chậm: chờ đủ lâu rồi mới làm lại
 REDO_TIMES = 3
 
 
-def _click_or_redo(prev_steps, text, timeout, mode, log, dry_run, state):
+def _click_or_redo(prev_steps, text, timeout, mode, log, dry_run, state, done_texts=()):
     """Bấm chữ `text`; nếu sau REDO_WAIT giây chưa thấy (vd bấm Logout mà hộp xác nhận không
-    hiện) thì làm lại các bước bấm `prev_steps` (vd bánh răng -> Logout) rồi tìm lại."""
+    hiện) thì làm lại các bước bấm `prev_steps` (vd bánh răng -> Logout) rồi tìm lại.
+    Thấy một chữ trong `done_texts` (vd trang đăng nhập) thì coi như đã xong, không cần bấm."""
     for attempt in range(1, REDO_TIMES + 1):
-        _, _, pos = wait_for_text(text, REDO_WAIT, log, state)
-        if pos:
+        found = wait_for_any([text, *done_texts], REDO_WAIT, log, state)
+        if found and found != text:
+            log(f"Thấy '{found}': đã xong, không cần bấm '{text}'.")
+            return True
+        if found:
             return ocr_find_and_click(text, timeout, mode, log, dry_run, state)
         if attempt == REDO_TIMES:
             break
@@ -1451,13 +1714,138 @@ def _click_or_redo(prev_steps, text, timeout, mode, log, dry_run, state):
                 ocr_click_rightmost(prev[1], timeout, log, dry_run, state)
             else:
                 ocr_find_and_click(prev[1], timeout, mode, log, dry_run, state, retries=1)
-    _, img, pos = wait_for_text(text, timeout, log, state)
-    return bool(pos) and ocr_find_and_click(text, timeout, mode, log, dry_run, state)
+    found = wait_for_any([text, *done_texts], timeout, log, state)
+    if found and found != text:
+        log(f"Thấy '{found}': đã xong, không cần bấm '{text}'.")
+        return True
+    return bool(found) and ocr_find_and_click(text, timeout, mode, log, dry_run, state)
+
+
+def type_below_label(label, value, log=print, state=None):
+    """Bấm vào ô nhập nằm ngay dưới nhãn `label` (vd "=Password") rồi gõ đè `value`. Dùng khi
+    ô không có chữ để tìm (vd ô mật khẩu đã có mật khẩu chỉ hiện dấu chấm): ô nằm giữa nhãn
+    và dòng chữ kế tiếp bên dưới (dòng lỗi đỏ hoặc nhãn "Gender")."""
+    hwnd, img, pos = wait_for_text(label, 5, log, state)
+    if not pos:
+        return False
+    lines = read_lines(img)
+    lx, ly, lw, lh = find_text_box(lines, label)
+    below = [b for _, b in lines if b[1] > ly + lh + 5 and abs(b[0] - lx) < 40]
+    next_top = min((b[1] for b in below), default=ly + lh + 60)
+    x, y = int(lx + 120), int((ly + lh + next_top) / 2)
+
+    def do_type():
+        clear_field()
+        type_text(value)
+
+    click_foreground(hwnd, x, y, then=do_type)
+    log(f"Đã gõ lại mật khẩu vào ô dưới '{label.lstrip('=')}' ({x}, {y}).")
+    _sleep(0.3)
+    return True
+
+
+def _fix_login_fields(name, password, user_text, pass_text, timeout, log, state, tries=2):
+    """Sau khi gõ mật khẩu trên trang đăng nhập web: ô tên phải còn đúng `name`. Nếu mật khẩu
+    bị gõ nhầm vào ô tên (cú bấm vào ô Password không ăn), sửa ngay: bấm ô tên (đang chứa mật
+    khẩu, hoặc chữ gợi ý `user_text`), xoá, gõ lại tên, bấm ra ngoài, gõ lại mật khẩu vào ô
+    `pass_text`. Trả về True nếu cuối cùng ô tên đúng."""
+    hwnd = _target_window(state)
+    for attempt in range(tries + 1):
+        _sleep(0.3)
+        lines = read_lines(capture_window(hwnd))
+        if find_text(lines, name):
+            return True
+        if attempt == tries:
+            break
+        log(f"✖ Ô tên đăng nhập không còn '{name}' (mật khẩu bị gõ nhầm ô?): gõ lại "
+            f"(lần {attempt + 1}).")
+        pos = find_text(lines, "=" + password) or find_text(lines, user_text)
+        if not pos:
+            break
+
+        def retype_name():
+            clear_field()
+            type_text(name)
+
+        click_foreground(hwnd, *pos, then=retype_name)
+        _sleep(0.8)
+        click_page_spot(LOGIN_SPOT, log, state)  # đóng hộp "Use Passkey..." dưới ô tên
+        _sleep(0.5)
+        lines = read_lines(capture_window(hwnd))
+        if find_text(lines, "=Password#2"):
+            # Còn chữ gợi ý "Password" trong ô (ngoài dòng nhãn): bấm vào chữ đó.
+            ocr_find_and_type(pass_text, password, timeout, log, False, state, secret=True)
+        else:
+            # Ô Password đã có dấu chấm (không còn chữ gợi ý): bấm ô ngay dưới nhãn.
+            type_below_label("=Password", password, log, state)
+    log(f"Không sửa được ô tên đăng nhập.")
+    return False
+
+
+# Bấm xong chờ màn hình của bước sau hiện ra bấy nhiêu giây; chưa hiện thì bấm lại.
+CONFIRM_WAIT = 6
+CONFIRM_CLICKS = 3
+
+
+def _expected_after(steps, i):
+    """Chữ phải thấy sau khi bấm ở bước `i` (= chữ mà bước kế tiếp sẽ tìm), hoặc None nếu
+    bước kế tiếp không tìm chữ trên màn hình."""
+    if i + 1 >= len(steps):
+        return None
+    nxt = steps[i + 1]
+    if nxt[0] in ("click", "type", "password", "scroll", "click_once", "type_username") \
+            and len(nxt) > 1 and nxt[1]:
+        return nxt[1]
+    return None
+
+
+def _confirm_click(text, expect, timeout, mode, log, state):
+    """Bấm `text` rồi chưa chắc đã có tác dụng (vd app vừa mở, chưa nhận bấm): chờ chữ `expect`
+    của bước sau hiện ra. Chưa hiện mà `text` vẫn còn trên màn hình thì bấm lại. Trả về False
+    nếu bấm CONFIRM_CLICKS lần mà màn hình bước sau vẫn không hiện."""
+    def grab():
+        try:
+            return capture_window(_target_window(state))
+        except (RuntimeError, TypeError):
+            return None
+
+    for attempt in range(1, CONFIRM_CLICKS):
+        before = grab()
+        if wait_for_any([expect], CONFIRM_WAIT, lambda *_: None, state):
+            return True
+        now = grab()
+        # Chỉ bấm lại khi màn hình đứng yên hoàn toàn từ lúc bấm và chữ vừa bấm vẫn còn: cú
+        # bấm không ăn. Màn hình có đổi (đang tải, vd đang đăng nhập) thì chờ tiếp, không bấm
+        # thêm (tránh bấm 2 lần).
+        if before is None or now is None or screen_changed(before, now, 0.002) \
+                or not find_text(read_lines(now), text):
+            break
+        log(f"↻ Bấm '{text}' chưa có tác dụng (chưa thấy '{expect}'): bấm lại (lần {attempt}).")
+        ocr_find_and_click(text, timeout, mode, log, False, state, retries=1)
+    _, _, pos = wait_for_text(expect, timeout, log, state)
+    return bool(pos)
+
+
+FORM_WHEEL_NOTCHES = 10
+
+
+def wheel_form(state, up=True, notches=FORM_WHEEL_NOTCHES):
+    """Để chuột giữa cửa sổ đang làm việc rồi lăn hẳn lên đầu (hoặc xuống cuối) form."""
+    hwnd = _target_window(state)
+    if not hwnd:
+        return
+    r = wintypes.RECT()
+    user32.GetClientRect(hwnd, ctypes.byref(r))
+    move_mouse_to(hwnd, r.right // 2, r.bottom // 2)
+    for _ in range(notches):
+        _send_wheel(1 if up else -1)
+        _sleep(0.01)
+    _sleep(0.6)  # chờ form lăn xong
 
 
 def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
               names_path=DEFAULT_NAMES, username=None, password=None, on_step=None,
-              start_at=0, info=None):
+              start_at=0, info=None, replace_name=None):
     """Chạy lần lượt các bước, dừng ở bước đầu tiên thất bại. Mỗi bước là:
        ("click", chữ)          hoặc một chuỗi: tìm chữ rồi bấm
        ("scroll", từ, đến)     để chuột tại chữ `từ`, lăn tới khi thấy chữ `đến`
@@ -1481,6 +1869,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
     `password`: mật khẩu (bỏ trống: PASSWORD). `on_step(i, n, step)`: gọi khi bắt đầu mỗi bước.
     `start_at`: bắt đầu từ bước thứ mấy (đếm từ 0) để chạy tiếp sau lỗi; các bước trước đó
     được bỏ qua (bỏ qua bước mở web thì dùng cửa sổ trình duyệt Roblox đang mở).
+    `replace_name`: tên vừa bị báo trùng, đang nằm trong ô Username của form đang mở: bước
+    gõ tên sẽ lăn lên, gõ đè `username` vào ô đó (dùng khi chạy tiếp từ bước gõ tên).
     `info`: dict, được ghi info["failed_step"] = bước bị lỗi (đếm từ 0); nếu lỗi vì Roblox
     báo tên `username` không dùng được thì có thêm info["name_taken"] = tên đó.
     Tạm dừng/dừng qua CONTROL; khi dừng thì ném StopRequested.
@@ -1492,6 +1882,22 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
         state["last_name"] = username
     if info is None:
         info = {}
+
+    def name_taken(delay, wait, err=None):
+        """Tên vừa gõ (state["check_name"]) có bị Roblox báo lỗi không. Có thì ghi
+        info["name_taken"] và cho bước lỗi là bước gõ tên (để người gọi gõ tên khác)."""
+        check = state.get("check_name")
+        if not check or dry_run:
+            return False
+        err = err or username_rejected(log, state, delay=delay, wait=wait)
+        if not err:
+            return False
+        log(f"✖ Tên '{check[0]}' không dùng được ({err}).")
+        info["name_taken"] = check[0]
+        state["fail_at"] = check[1]
+        state.pop("check_name", None)
+        return True
+
     ok = True
     for i, step in enumerate(steps):
         if i < start_at:
@@ -1516,7 +1922,19 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             ok = ocr_scroll_to(step[1], step[2], timeout, log, dry_run, state,
                                direction="down" if down else "up", notches=notches)
         elif step[0] == "type":
-            if username:
+            if username and replace_name and not dry_run:
+                # Gõ lại tên vào form đang mở (tên trước bị trùng): ô Username giờ chứa tên
+                # cũ chứ không còn chữ gợi ý, và form có thể đã bị đẩy xuống (dòng gợi ý
+                # "Try: ..."): lăn lên đầu form, bấm vào ô có tên cũ rồi gõ đè tên mới.
+                state["retyping"] = True
+                wheel_form(state, up=True)
+                field = "=" + replace_name
+                _, _, pos = wait_for_text(field, 5, log, state)
+                if not pos:
+                    field = step[1]  # không đọc được tên cũ: thử chữ gợi ý
+                ok = ocr_find_and_type(field, username, timeout, log, dry_run, state)
+                state["check_name"] = (username, i)
+            elif username:
                 ok = ocr_find_and_type(step[1], username, timeout, log, dry_run, state)
                 # Không đứng chờ Roblox kiểm tra tên ở đây: gõ mật khẩu luôn, kiểm tra lỗi tên
                 # ngay sau bước mật khẩu (lúc đó Roblox cũng đã kiểm tra xong).
@@ -1553,7 +1971,33 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
         elif step[0] == "wait":
             # "A|B|C": chờ chữ nào hiện trước cũng được.
             wait = int(step[2]) if len(step) > 2 else timeout
-            ok = dry_run or bool(wait_for_any(step[1].split("|"), wait, log, state))
+            texts = step[1].split("|")
+            pending = state.pop("check_name", None)
+            if pending and not dry_run:
+                # Lỗi tên có thể hiện trễ (sau khi đã bấm Create Account): canh luôn ở đây.
+                texts += USERNAME_ERRORS
+            found = dry_run or wait_for_any(texts, wait, log, state)
+            if pending and found in USERNAME_ERRORS:
+                state["check_name"] = pending
+                name_taken(delay=0, wait=0, err=found)
+                ok = False
+            else:
+                ok = bool(found)
+        elif step[0] == "dismiss_cookie":
+            ok = dry_run or dismiss_cookie_banner(step[1], log, state)
+        elif step[0] == "click_if":
+            # Có chữ đó (trong vài giây) thì bấm, không có thì bỏ qua; luôn chạy tiếp.
+            wait = int(step[2]) if len(step) > 2 else 5
+            if wait_for_any([step[1]], wait, lambda *_: None, state):
+                ocr_find_and_click(step[1], 5, mode, log, dry_run, state, retries=1)
+            else:
+                log(f"Không có '{step[1].lstrip('=')}', bỏ qua.")
+            ok = True
+        elif step[0] == "wait_gone":
+            wait = int(step[2]) if len(step) > 2 else timeout
+            ok = dry_run or wait_text_gone(step[1], wait, log, state)
+        elif step[0] == "close_tab":
+            ok = dry_run or close_browser_tab(log, state)
         elif step[0] == "close_roblox":
             ok = dry_run or close_roblox(log)
         elif step[0] == "roblox":
@@ -1568,9 +2012,16 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 _sleep(0.5)
             log("Quay lại cửa sổ Roblox.")
             ok = bool(hwnd) or dry_run
+        elif step[0] == "click_once":
+            # Bấm 1 lần rồi đi tiếp, không bấm lại kể cả khi màn hình chưa đổi ngay.
+            _, _, pos = wait_for_text(step[1], timeout, log, state)
+            ok = bool(pos)
+            if pos:
+                ocr_find_and_click(step[1], 5, mode, log, dry_run, state, retries=1)
         elif step[0] == "click_back":
+            done = step[3].split("|") if len(step) > 3 else []
             ok = _click_or_redo(steps[max(i - int(step[2]), 0):i], step[1], timeout, mode, log,
-                                dry_run, state)
+                                dry_run, state, done)
         elif step[0] == "password_tab":
             ok = press_tab_and_type(password, log, dry_run, state, secret=True)
         elif step[0] == "click_rightmost":
@@ -1579,23 +2030,50 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             ok = open_url(step[1], log, dry_run, state)
         elif step[0] == "type_username":
             ok = ocr_type_username(step[1], names_path, timeout, log, dry_run, state)
+            state["user_step"] = i
+            if ok and not dry_run:
+                # Gõ xong, trình duyệt hiện hộp nhỏ "Use Passkey from another device" dưới ô
+                # tên: bấm vào ô Password lúc này chỉ làm đóng hộp đó, con trỏ vẫn ở ô tên và
+                # mật khẩu bị gõ đè vào tên. Bấm ra ngoài (tiêu đề form) để đóng hộp trước.
+                _sleep(0.8)
+                click_page_spot(LOGIN_SPOT, log, state)
+                _sleep(0.5)
         elif step[0] == "close":
             wait = int(step[2]) if len(step) > 2 else POPUP_WAIT
             ok = ocr_close_popup(step[1], wait, log, dry_run, state)
         elif step[0] == "password":
-            ok = ocr_find_and_type(step[1], password, timeout, log, dry_run, state, secret=True)
-            check = state.pop("check_name", None)
-            err = ok and check and not dry_run and username_rejected(log, state, delay=0.2,
-                                                                      wait=0.8)
-            if err:
-                # Tên do người gọi đưa vào: báo lại để người gọi đổi sang tên khác, rồi chạy
-                # lại từ bước gõ tên (info["failed_step"] = bước đó).
-                log(f"✖ Tên '{check[0]}' không dùng được ({err}).")
-                info["name_taken"] = check[0]
-                state["fail_at"] = check[1]
+            if state.get("retyping") and not wait_for_any([step[1]], 2, lambda *_: None, state):
+                # Gõ lại tên: ô mật khẩu đã có mật khẩu (không còn chữ gợi ý) và đang báo
+                # "Username must be set first": gõ lại mật khẩu vào ô ngay dưới nhãn Password.
+                ok = type_below_label("=Password", password, log, state)
+            else:
+                ok = ocr_find_and_type(step[1], password, timeout, log, dry_run, state,
+                                       secret=True)
+            name = state.get("last_name")
+            if ok and not dry_run and state.get("window") and "user_step" in state and name:
+                # Trên web: ô tên phải vẫn còn đúng tên (mật khẩu có thể bị gõ nhầm vào ô tên
+                # nếu cú bấm vào ô Password không ăn). Sai thì làm lại từ bước gõ tên.
+                ok = _fix_login_fields(name, password, steps[state["user_step"]][1], step[1],
+                                       timeout, log, state)
+            # Gõ lại tên: chờ lâu hơn chút cho lỗi của tên cũ kịp biến mất.
+            retype = bool(state.get("retyping"))
+            if ok and name_taken(delay=1.0 if retype else 0.2, wait=1.5 if retype else 1.0):
                 ok = False
         else:
-            ok = ocr_find_and_click(step[1], timeout, mode, log, dry_run, state)
+            # Còn chờ kết quả kiểm tra tên: đọc lỗi tên trước khi bấm (nút Create Account bị
+            # khoá khi tên lỗi, bấm cũng vô ích) và sau khi bấm không được.
+            if state.get("check_name") and name_taken(delay=0, wait=0):
+                ok = False
+            else:
+                if state.pop("retyping", False):
+                    # Đã lăn lên đầu form để gõ lại tên: lăn xuống lại cho thấy nút bấm.
+                    wheel_form(state, up=False)
+                ok = ocr_find_and_click(step[1], timeout, mode, log, dry_run, state)
+                expect = _expected_after(steps, i)
+                if ok and expect and not dry_run:
+                    ok = _confirm_click(step[1], expect, timeout, mode, log, state)
+                if not ok and state.get("check_name"):
+                    name_taken(delay=0, wait=1.0)
         if not ok:
             info["failed_step"] = state.pop("fail_at", i)
             break

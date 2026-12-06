@@ -59,6 +59,8 @@ STEP_NAMES = {
 
 def step_text(step):
     kind, args = step[0], [a for a in step[1:] if a not in ("up", "down")]
+    if kind == "scroll":
+        args = list(step[1:3])  # bỏ hướng lăn và số nấc
     if kind in ("click_back", "close", "wait"):
         args = [a for a in args if not a.isdigit()]  # số giây / số bước, không cần hiện
     args = [a.replace("|", " / ") for a in args]

@@ -131,7 +131,7 @@ def _sleep(seconds):
 DEFAULT_FLOW = [
     ("click", "Create Account"),
     ("click", "Date"),
-    ("scroll", "2020", "2013", "up"),
+    ("scroll", "2020", "2013", "up", "5"),   # mỗi lượt lăn nhanh 5 nấc
     ("click", "Confirm Birthday"),
     ("type", "Don't use your real name"),
     ("password", "At least 8 characters"),
@@ -1154,7 +1154,7 @@ def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=N
     # (ô mật khẩu chỉ hiện dấu chấm nên chỉ dựa vào cách thứ hai).
     for attempt in range(1, 4):
         click_foreground(hwnd, *pos, then=do_type)
-        _sleep(0.5)
+        _sleep(0.3)
         try:
             lines = read_lines(capture_window(hwnd))
         except RuntimeError:
@@ -1174,15 +1174,15 @@ USERNAME_ERRORS = ["There are errors with the username", "This username is alrea
 NAME_CHECK_WAIT = 3.0
 
 
-def username_rejected(log=print, state=None):
-    """Sau khi gõ tên: chờ tối đa NAME_CHECK_WAIT giây xem Roblox có báo lỗi tên không.
-    Lỗi phải còn ở lần đọc cuối (lỗi cũ của tên trước có thể còn hiện thoáng qua).
-    Trả về chữ lỗi đọc được, hoặc None nếu tên dùng được."""
+def username_rejected(log=print, state=None, delay=1.0, wait=NAME_CHECK_WAIT - 1.0):
+    """Sau khi gõ tên: chờ `delay` giây rồi đọc màn hình thêm tối đa `wait` giây xem Roblox
+    có báo lỗi tên không. Lỗi phải hiện liên tục (lỗi cũ của tên trước có thể còn hiện
+    thoáng qua). Trả về chữ lỗi đọc được, hoặc None nếu tên dùng được."""
     hwnd = _target_window(state or {})
     if not hwnd:
         return None
-    _sleep(1.0)
-    deadline = _now() + NAME_CHECK_WAIT - 1.0
+    _sleep(delay)
+    deadline = _now() + wait
     seen_since = None
     while True:
         try:
@@ -1485,19 +1485,18 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             on_step(i, len(steps), step)
         log(f"--- Bước {i + 1}/{len(steps)}: {step[0]} {' -> '.join(step[1:])}")
         if step[0] == "scroll":
+            # ("scroll", từ, đến, "up"/"down"[, số nấc mỗi lượt])
             down = len(step) > 3 and step[3] == "down"
+            notches = (int(step[4]) if len(step) > 4
+                       else FAST_SCROLL_NOTCHES if down else 1)
             ok = ocr_scroll_to(step[1], step[2], timeout, log, dry_run, state,
-                               direction="down" if down else "up",
-                               notches=FAST_SCROLL_NOTCHES if down else 1)
+                               direction="down" if down else "up", notches=notches)
         elif step[0] == "type":
             if username:
                 ok = ocr_find_and_type(step[1], username, timeout, log, dry_run, state)
-                err = ok and not dry_run and username_rejected(log, state)
-                if err:
-                    # Tên do người gọi đưa vào: báo lại để người gọi đổi sang tên khác.
-                    log(f"✖ Tên '{username}' không dùng được ({err}).")
-                    info["name_taken"] = username
-                    ok = False
+                # Không đứng chờ Roblox kiểm tra tên ở đây: gõ mật khẩu luôn, kiểm tra lỗi tên
+                # ngay sau bước mật khẩu (lúc đó Roblox cũng đã kiểm tra xong).
+                state["check_name"] = (username, i)
             else:
                 ok = ocr_type_next_name(step[1], names_path, timeout, log, dry_run, state)
         elif step[0] == "try":
@@ -1561,10 +1560,20 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             ok = ocr_close_popup(step[1], wait, log, dry_run, state)
         elif step[0] == "password":
             ok = ocr_find_and_type(step[1], password, timeout, log, dry_run, state, secret=True)
+            check = state.pop("check_name", None)
+            err = ok and check and not dry_run and username_rejected(log, state, delay=0.2,
+                                                                      wait=0.8)
+            if err:
+                # Tên do người gọi đưa vào: báo lại để người gọi đổi sang tên khác, rồi chạy
+                # lại từ bước gõ tên (info["failed_step"] = bước đó).
+                log(f"✖ Tên '{check[0]}' không dùng được ({err}).")
+                info["name_taken"] = check[0]
+                state["fail_at"] = check[1]
+                ok = False
         else:
             ok = ocr_find_and_click(step[1], timeout, mode, log, dry_run, state)
         if not ok:
-            info["failed_step"] = i
+            info["failed_step"] = state.pop("fail_at", i)
             break
     if state.get("restored") and not dry_run and not (ok and steps[-1][0] == "scroll"):
         hwnd = find_roblox_window()

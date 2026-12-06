@@ -69,7 +69,10 @@ def step_text(step):
         args = []
     if kind in ("click_back", "close", "wait", "wait_gone", "click_if"):
         args = [a for a in args if not a.isdigit()]  # số giây / số bước, không cần hiện
-    args = [a.replace("|", " / ") for a in args]
+    # Hiện gọn: bỏ "=" (khớp đúng chữ) và "#số" (chỗ thứ mấy), "A|B" thành "A / B".
+    args = [" / ".join(dict.fromkeys(re.sub(r"#-?\d+$", "", p.strip()).lstrip("=")
+                                     for p in a.split("|")))
+            for a in args]
     return f"{STEP_NAMES.get(kind, kind)}  {' → '.join(args)}".strip()
 
 

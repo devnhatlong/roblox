@@ -155,9 +155,9 @@ DEFAULT_FLOW = [
     # Bấm thẳng vào ô Password (chữ gợi ý trong ô, là dòng "Password" dưới cùng; kiểu "Sign in"
     # còn có dòng nhãn ở trên) rồi gõ mật khẩu. Không dùng Tab: có lúc Tab không sang ô.
     ("password", "=Password#-1"),
-    # Nút đăng nhập: "Sign in" hoặc "Log In" (coi là cùng chữ), lấy dòng dưới cùng ghi đúng
-    # chữ đó (trên nó là tiêu đề "Sign in"; không lấy "Other sign-in options").
-    ("click", "=Log In#-1"),
+    # Nút đăng nhập: "Log In", "Sign in" hoặc "Login" tuỳ kiểu trang. Lấy dòng dưới cùng ghi
+    # đúng chữ đó (trên nó là tiêu đề "Sign in"; không lấy "Other sign-in options").
+    ("click", "=Log In#-1|=Sign in#-1|=Login#-1"),
     # "Very Secure" chỉ có ở trang Security: chờ trang đó tải xong rồi mới lăn.
     ("scroll", "Very Secure", "Log Out of All Other Sessions", "down"),
     ("click", "Log Out of All Other Sessions"),
@@ -828,6 +828,13 @@ def _target_window(state):
     hwnd = state.get("window") if state else None
     if hwnd and user32.IsWindow(hwnd):
         return hwnd
+    if hwnd:
+        # Đang làm trên web mà cửa sổ đó đã mất (trình duyệt có lúc thay cửa sổ ẩn danh bằng
+        # cửa sổ khác khi tải trang): tìm lại cửa sổ trình duyệt Roblox, không quay sang app.
+        new = find_browser_window()
+        if new:
+            state["window"] = new
+        return new
     return find_roblox_window()
 
 
@@ -1744,6 +1751,21 @@ def type_below_label(label, value, log=print, state=None):
     return True
 
 
+def _name_field_ok(lines, name, password):
+    """Ô tên đăng nhập có vẻ đúng: KHÔNG thấy mật khẩu hiện dạng chữ (dấu hiệu mật khẩu bị gõ
+    nhầm vào ô tên) và có dòng giống `name` (cho phép OCR đọc sai vài ký tự, vd chữ nhỏ trên
+    màn hình độ phân giải thấp)."""
+    import difflib
+    if find_text(lines, "=" + password):
+        return False
+    target = _norm(name)
+    for text, _ in lines:
+        t = _norm(text)
+        if target in t or difflib.SequenceMatcher(None, target, t).ratio() >= 0.75:
+            return True
+    return False
+
+
 def _fix_login_fields(name, password, user_text, pass_text, timeout, log, state, tries=2):
     """Sau khi gõ mật khẩu trên trang đăng nhập web: ô tên phải còn đúng `name`. Nếu mật khẩu
     bị gõ nhầm vào ô tên (cú bấm vào ô Password không ăn), sửa ngay: bấm ô tên (đang chứa mật
@@ -1752,9 +1774,12 @@ def _fix_login_fields(name, password, user_text, pass_text, timeout, log, state,
     hwnd = _target_window(state)
     for attempt in range(tries + 1):
         _sleep(0.3)
-        lines = read_lines(capture_window(hwnd))
-        if find_text(lines, name):
+        img = capture_window(hwnd)
+        lines = read_lines(img)
+        if _name_field_ok(lines, name, password):
             return True
+        if attempt == 0:
+            save_debug(img, "login-fields", log)
         if attempt == tries:
             break
         log(f"✖ Ô tên đăng nhập không còn '{name}' (mật khẩu bị gõ nhầm ô?): gõ lại "
@@ -1903,6 +1928,7 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
         if i < start_at:
             # Bỏ qua bước này nhưng giữ đúng cửa sổ đang làm việc (trình duyệt hay Roblox).
             if step[0] == "open_url":
+                state["url_step"] = i
                 hwnd = find_browser_window()
                 if hwnd:
                     state["window"] = hwnd
@@ -2027,6 +2053,7 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
         elif step[0] == "click_rightmost":
             ok = ocr_click_rightmost(step[1], timeout, log, dry_run, state)
         elif step[0] == "open_url":
+            state["url_step"] = i
             ok = open_url(step[1], log, dry_run, state)
         elif step[0] == "type_username":
             ok = ocr_type_username(step[1], names_path, timeout, log, dry_run, state)
@@ -2074,6 +2101,13 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                     ok = _confirm_click(step[1], expect, timeout, mode, log, state)
                 if not ok and state.get("check_name"):
                     name_taken(delay=0, wait=1.0)
+                if not ok and not dry_run and "user_step" in state and "url_step" in state \
+                        and i - state["user_step"] <= 2:
+                    # Bấm đăng nhập mà không vào được (nút còn mờ do ô trống/sai, sai mật
+                    # khẩu...): làm lại từ bước mở trang đăng nhập (trang mới, ô trống).
+                    log("Đăng nhập web không thành công: làm lại từ bước mở web.")
+                    save_debug(capture_window(_target_window(state)), "login-failed", log)
+                    state["fail_at"] = state["url_step"]
         if not ok:
             info["failed_step"] = state.pop("fail_at", i)
             break

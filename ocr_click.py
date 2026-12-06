@@ -765,9 +765,10 @@ def wait_for_text(text, timeout, log=print, state=None):
         hwnd = _target_window(state)
         if not hwnd:
             if not state.get("window") and not state.get("launched"):
-                # Roblox chưa mở: tự mở một lần rồi chờ lâu hơn cho nó khởi động.
+                # Roblox chưa mở: tự mở một lần (tắt hẳn bản chạy ngầm nếu có, xử lý hộp lỗi
+                # "already running") rồi chờ lâu hơn cho nó khởi động.
                 state["launched"] = True
-                launch_roblox(log)
+                open_roblox_and_wait(log)
                 deadline = max(deadline, _now() + LAUNCH_WAIT)
             elif not state.get("warned_wait"):
                 log("Đang chờ cửa sổ Roblox hiện ra...")
@@ -792,6 +793,9 @@ def wait_for_text(text, timeout, log=print, state=None):
         lines = read_lines(img)
         if _close_watched_popups(hwnd, img, lines, state, log):
             continue  # vừa đóng popup: chụp lại rồi tìm tiếp
+        if _fix_already_running(lines, state, log):
+            deadline = max(deadline, _now() + LAUNCH_WAIT)
+            continue
         pos = find_text(lines, text)
         if not pos:
             pos = find_text(read_lines_zoom(img), text)  # chữ nhỏ: đọc lại vùng giữa phóng to
@@ -825,6 +829,9 @@ def wait_for_any(texts, timeout, log=print, state=None):
             continue
         lines = read_lines(img)
         if _close_watched_popups(hwnd, img, lines, state, log):
+            continue
+        if not any(t in ALREADY_RUNNING for t in texts) and _fix_already_running(lines, state, log):
+            deadline = max(deadline, _now() + LAUNCH_WAIT)
             continue
         for zoom in (False, True):
             if zoom:
@@ -880,10 +887,27 @@ PROCESS_TERMINATE = 0x0001
 ALREADY_RUNNING = ["already running", "Something went wrong launching"]
 
 
+def _fix_already_running(lines, state, log=print):
+    """Cửa sổ Roblox đang hiện hộp lỗi "This game is already running": tắt hẳn Roblox rồi mở
+    lại. Chỉ xét khi đang làm việc trên Roblox (không phải trình duyệt).
+    Trả về True nếu đã xử lý (người gọi nên chụp lại màn hình)."""
+    if (state or {}).get("window") or not any(find_text(lines, t) for t in ALREADY_RUNNING):
+        return False
+    log("Roblox báo 'game is already running': tắt hẳn rồi mở lại...")
+    close_roblox(log, settle=0)
+    _sleep(3)
+    open_roblox_and_wait(log)
+    return True
+
+
 def open_roblox_and_wait(log=print):
     """Mở app Roblox rồi chờ cửa sổ hiện ra (tối đa LAUNCH_WAIT giây). Nếu hiện hộp lỗi
     "This game is already running" thì tắt hẳn Roblox, chờ rồi mở lại (tối đa 3 lần).
     Trả về HWND hoặc None."""
+    if _roblox_pids() and not find_roblox_window():
+        # Roblox còn chạy ngầm không có cửa sổ: mở lên sẽ báo "already running".
+        log("Roblox đang chạy ngầm (không có cửa sổ): tắt hẳn trước khi mở.")
+        close_roblox(log, settle=0)
     for attempt in range(1, 4):
         launch_roblox(log)
         deadline = _now() + LAUNCH_WAIT

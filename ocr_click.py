@@ -1823,11 +1823,24 @@ CONFIRM_CLICKS = 3
 
 # Bảng xác minh người thật của trang web (hiện sau khi bấm Sign in). Tool KHÔNG tự vượt
 # bảng này: người dùng tự bấm giữ nút, tool chỉ chờ bảng tắt rồi làm tiếp.
-HUMAN_CHECK = ["Verify you're human", "Press and hold", "confirm you're human"]
+HOLD = [
+    "press & hold",
+    "press and hold",
+    "hold to confirm",
+    "nhấn và giữ"
+]
+
+HUMAN_CHECK = [
+    "Verify you're human",
+    "confirm you're human"
+] + HOLD
+
 HUMAN_WAIT = 180
+HOLD_EXTRA = 20
+CLEAR_FRAMES = 2
 
 
-def wait_human_check(log, state, timeout=HUMAN_WAIT):
+# def wait_human_check(log, state, timeout=HUMAN_WAIT):
     """Đang có bảng xác minh người thật: kêu bíp, báo người dùng tự làm, chờ tối đa `timeout`
     giây cho bảng tắt. Trả về True nếu bảng đã tắt."""
     try:
@@ -1849,7 +1862,64 @@ def wait_human_check(log, state, timeout=HUMAN_WAIT):
             return True
     log("Hết giờ chờ xác minh người thật.")
     return False
+def _beep(kind=None):
+    try:
+        import winsound
+        winsound.MessageBeep(
+            kind if kind is not None
+            else winsound.MB_ICONEXCLAMATION
+        )
+    except Exception:
+        pass
 
+
+def wait_human_check(log, state, timeout=HUMAN_WAIT):
+    _beep()
+
+    log("Đang chờ xác minh người thật...")
+
+    deadline = _now() + timeout
+    hold_seen = False
+    clear = 0
+
+    while _now() < deadline:
+        _sleep(1.5)
+
+        try:
+            img = capture_window(_target_window(state))
+        except (RuntimeError, TypeError):
+            clear = 0
+            continue
+
+        lines = read_lines(img)
+
+        is_hold = any(find_text(lines, t) for t in HOLD)
+        is_check = any(find_text(lines, t) for t in HUMAN_CHECK)
+
+        if is_hold and not hold_seen:
+            hold_seen = True
+            deadline += HOLD_EXTRA
+
+            log("Phát hiện 'Press and hold' - hãy nhấn giữ thủ công.")
+
+            try:
+                import winsound
+                _beep(winsound.MB_ICONASTERISK)
+            except Exception:
+                pass
+
+        if is_hold or is_check:
+            clear = 0
+            continue
+
+        clear += 1
+
+        if clear >= CLEAR_FRAMES:
+            log("Bảng xác minh đã tắt, làm tiếp.")
+            return True
+
+    log("Hết giờ chờ xác minh người thật.")
+    return False
 
 def _expected_after(steps, i):
     """Chữ phải thấy sau khi bấm ở bước `i` (= chữ mà bước kế tiếp sẽ tìm), hoặc None nếu

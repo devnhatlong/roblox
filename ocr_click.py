@@ -1840,28 +1840,6 @@ HOLD_EXTRA = 20
 CLEAR_FRAMES = 2
 
 
-# def wait_human_check(log, state, timeout=HUMAN_WAIT):
-    """Đang có bảng xác minh người thật: kêu bíp, báo người dùng tự làm, chờ tối đa `timeout`
-    giây cho bảng tắt. Trả về True nếu bảng đã tắt."""
-    try:
-        import winsound
-        winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
-    except Exception:
-        pass
-    log(f"⚠ Web hiện bảng 'Verify you're human': hãy TỰ bấm giữ nút 'Press and hold' trên "
-        f"web. Tool đang chờ (tối đa {timeout} giây)...")
-    deadline = _now() + timeout
-    while _now() < deadline:
-        _sleep(1.5)
-        try:
-            img = capture_window(_target_window(state))
-        except (RuntimeError, TypeError):
-            continue
-        if not any(find_text(read_lines(img), t) for t in HUMAN_CHECK):
-            log("Bảng xác minh đã tắt, làm tiếp.")
-            return True
-    log("Hết giờ chờ xác minh người thật.")
-    return False
 def _beep(kind=None):
     try:
         import winsound

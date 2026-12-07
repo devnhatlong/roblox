@@ -1838,6 +1838,8 @@ HUMAN_CHECK = [
 HUMAN_WAIT = 180
 HOLD_EXTRA = 20
 CLEAR_FRAMES = 2
+HOLD_SECONDS = 10.5  # thời gian tự nhấn giữ mỗi lần
+HOLD_TRIES = 3       # số lần tự nhấn giữ tối đa
 
 
 def _beep(kind=None):
@@ -1858,33 +1860,52 @@ def wait_human_check(log, state, timeout=HUMAN_WAIT):
 
     deadline = _now() + timeout
     hold_seen = False
+    hold_tries = 0
     clear = 0
 
     while _now() < deadline:
         _sleep(1.5)
 
+        hwnd = _target_window(state)
         try:
-            img = capture_window(_target_window(state))
+            img = capture_window(hwnd)
         except (RuntimeError, TypeError):
             clear = 0
             continue
 
         lines = read_lines(img)
 
-        is_hold = any(find_text(lines, t) for t in HOLD)
+        # Vị trí (tọa độ client) của chữ "Press and hold" đầu tiên tìm thấy, hoặc None.
+        hold_pos = next((p for p in (find_text(lines, t) for t in HOLD) if p), None)
+        is_hold = hold_pos is not None
         is_check = any(find_text(lines, t) for t in HUMAN_CHECK)
 
         if is_hold and not hold_seen:
             hold_seen = True
             deadline += HOLD_EXTRA
-
-            log("Phát hiện 'Press and hold' - hãy nhấn giữ thủ công.")
-
+            log("Phát hiện 'Press and hold' - đang tự nhấn giữ.")
             try:
                 import winsound
                 _beep(winsound.MB_ICONASTERISK)
             except Exception:
                 pass
+
+        if is_hold and hold_tries < HOLD_TRIES:
+            hold_tries += 1
+            log(f"Nhấn giữ lần {hold_tries}/{HOLD_TRIES} ({HOLD_SECONDS:g} giây)...")
+            # Đổi tọa độ client -> màn hình và đưa cửa sổ lên trước.
+            move_mouse_to(hwnd, *hold_pos)
+            _sleep(0.2)
+            _send_mouse(MOUSEEVENTF_LEFTDOWN)
+            try:
+                _sleep(HOLD_SECONDS)
+            finally:
+                _send_mouse(MOUSEEVENTF_LEFTUP)
+            clear = 0
+            continue  # chụp lại màn hình rồi mới kết luận
+        if is_hold and hold_tries == HOLD_TRIES:
+            hold_tries += 1  # chỉ báo một lần
+            log("Đã tự nhấn giữ nhiều lần chưa qua - hãy nhấn giữ thủ công.")
 
         if is_hold or is_check:
             clear = 0

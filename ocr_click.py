@@ -1778,8 +1778,17 @@ def _fix_login_fields(name, password, user_text, pass_text, timeout, log, state,
         lines = read_lines(img)
         if _name_field_ok(lines, name, password):
             return True
+        zoom = read_lines_zoom(img)  # chữ nhỏ (màn hình độ phân giải thấp): đọc phóng to
+        if _name_field_ok(zoom, name, password):
+            return True
         if attempt == 0:
             save_debug(img, "login-fields", log)
+        if not find_text(lines, "=" + password) and not find_text(zoom, "=" + password):
+            # Không đọc ra tên nhưng cũng không thấy mật khẩu lộ chữ trong ô tên: không có
+            # bằng chứng gõ nhầm ô (thường chỉ do OCR đọc không ra chữ trong ô). Chạy tiếp;
+            # nếu ô thật sự sai thì bấm Sign in sẽ không vào được và làm lại từ bước mở web.
+            log(f"Không đọc rõ ô tên đăng nhập, vẫn chạy tiếp.")
+            return True
         if attempt == tries:
             break
         log(f"✖ Ô tên đăng nhập không còn '{name}' (mật khẩu bị gõ nhầm ô?): gõ lại "
@@ -1812,6 +1821,36 @@ CONFIRM_WAIT = 6
 CONFIRM_CLICKS = 3
 
 
+# Bảng xác minh người thật của trang web (hiện sau khi bấm Sign in). Tool KHÔNG tự vượt
+# bảng này: người dùng tự bấm giữ nút, tool chỉ chờ bảng tắt rồi làm tiếp.
+HUMAN_CHECK = ["Verify you're human", "Press and hold", "confirm you're human"]
+HUMAN_WAIT = 180
+
+
+def wait_human_check(log, state, timeout=HUMAN_WAIT):
+    """Đang có bảng xác minh người thật: kêu bíp, báo người dùng tự làm, chờ tối đa `timeout`
+    giây cho bảng tắt. Trả về True nếu bảng đã tắt."""
+    try:
+        import winsound
+        winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+    except Exception:
+        pass
+    log(f"⚠ Web hiện bảng 'Verify you're human': hãy TỰ bấm giữ nút 'Press and hold' trên "
+        f"web. Tool đang chờ (tối đa {timeout} giây)...")
+    deadline = _now() + timeout
+    while _now() < deadline:
+        _sleep(1.5)
+        try:
+            img = capture_window(_target_window(state))
+        except (RuntimeError, TypeError):
+            continue
+        if not any(find_text(read_lines(img), t) for t in HUMAN_CHECK):
+            log("Bảng xác minh đã tắt, làm tiếp.")
+            return True
+    log("Hết giờ chờ xác minh người thật.")
+    return False
+
+
 def _expected_after(steps, i):
     """Chữ phải thấy sau khi bấm ở bước `i` (= chữ mà bước kế tiếp sẽ tìm), hoặc None nếu
     bước kế tiếp không tìm chữ trên màn hình."""
@@ -1834,11 +1873,21 @@ def _confirm_click(text, expect, timeout, mode, log, state):
         except (RuntimeError, TypeError):
             return None
 
+    def wait_expect(wait):
+        found = wait_for_any([expect] + HUMAN_CHECK, wait, lambda *_: None, state)
+        if found in HUMAN_CHECK:
+            if not wait_human_check(log, state):
+                return False
+            found = wait_for_any([expect], timeout, log, state)
+        return bool(found)
+
     for attempt in range(1, CONFIRM_CLICKS):
         before = grab()
-        if wait_for_any([expect], CONFIRM_WAIT, lambda *_: None, state):
+        if wait_expect(CONFIRM_WAIT):
             return True
         now = grab()
+        if now is not None and any(find_text(read_lines(now), t) for t in HUMAN_CHECK):
+            return wait_expect(1)  # bảng xác minh vừa hiện
         # Chỉ bấm lại khi màn hình đứng yên hoàn toàn từ lúc bấm và chữ vừa bấm vẫn còn: cú
         # bấm không ăn. Màn hình có đổi (đang tải, vd đang đăng nhập) thì chờ tiếp, không bấm
         # thêm (tránh bấm 2 lần).
@@ -1847,8 +1896,7 @@ def _confirm_click(text, expect, timeout, mode, log, state):
             break
         log(f"↻ Bấm '{text}' chưa có tác dụng (chưa thấy '{expect}'): bấm lại (lần {attempt}).")
         ocr_find_and_click(text, timeout, mode, log, False, state, retries=1)
-    _, _, pos = wait_for_text(expect, timeout, log, state)
-    return bool(pos)
+    return wait_expect(timeout)
 
 
 FORM_WHEEL_NOTCHES = 10

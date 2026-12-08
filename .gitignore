@@ -9,3 +9,7 @@ debug/
 build/
 dist/
 *.spec
+
+settings.ini
+
+accounts_cookies.txt

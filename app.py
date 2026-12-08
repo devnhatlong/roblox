@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 import ocr_click as core
+import config as bonevn_config
 
 APP_DIR = core.BASE_DIR  # cạnh file .py, hoặc cạnh file .exe khi chạy bản đóng gói
 USED_PATH = core._used_path(core.DEFAULT_NAMES)
@@ -56,6 +57,7 @@ STEP_NAMES = {
     "close_roblox": "Tắt Roblox", "wait": "Chờ", "close_tab": "Đóng web",
     "click_once": "Bấm 1 lần", "wait_gone": "Chờ tắt",
     "click_if": "Bấm nếu có", "dismiss_cookie": "Tắt thanh cookie",
+    "get_cookie_logout": "Lấy cookie và đăng xuất phiên khác",
 }
 
 
@@ -220,6 +222,9 @@ class RunWorker(QThread):
                         self.log.emit(f"Lỗi: {e}")
                         ok = False
                         info.setdefault("failed_step", info.get("current_step", start))
+                    if (info.get("failed_step") == next(i for i, s in enumerate(core.DEFAULT_FLOW)
+                                                         if s[0] == "get_cookie_logout")):
+                        break  # API có thể đã tính phí: không tự gửi lại
                     if (ok or "name_taken" in info or attempts >= self.auto_retry
                             or "failed_step" not in info):
                         break
@@ -560,13 +565,19 @@ class MainWindow(QMainWindow):
         self._eye.triggered.connect(self._toggle_password)
         self.password.addAction(self._eye, QLineEdit.TrailingPosition)
         lay.addWidget(self.password)
+        lay.addWidget(field_label("BoneVN API key"))
+        self.bonevn_key = QLineEdit(bonevn_config.get_api_key())
+        self.bonevn_key.setEchoMode(QLineEdit.Password)
+        self.bonevn_key.editingFinished.connect(
+            lambda: bonevn_config.set_api_key(self.bonevn_key.text().strip()))
+        lay.addWidget(self.bonevn_key)
 
         self.mode_group.idClicked.connect(self._on_mode)
         self.prefix.textChanged.connect(lambda *_: self._refresh_preview())
         for w in (self.start_no, self.count, self.digits):
             w.valueChanged.connect(lambda *_: self._refresh_preview())
         self.skip_used.toggled.connect(lambda *_: self._refresh_preview())
-        self.inputs = [seg_box, self.mode_stack, self.password]
+        self.inputs = [seg_box, self.mode_stack, self.password, self.bonevn_key]
         return frame
 
     def _build_options_card(self):
@@ -963,6 +974,9 @@ class MainWindow(QMainWindow):
 
     def _start_worker(self, names, offset=0, start_at=0):
         """Chạy `names` (tên đầu ứng với dòng `offset` của bảng, bắt đầu từ bước `start_at`)."""
+        if not self.bonevn_key.text().strip():
+            self.log("Cần nhập BoneVN API key trước khi bắt đầu.")
+            return
         self._hide_resume()
         core.STAY_IN_FRONT = self.keep_front.isChecked()
         self._paused_base = core.CONTROL.paused_total
@@ -978,6 +992,7 @@ class MainWindow(QMainWindow):
                     nums.append(int(n[len(prefix):]))
             if prefix and nums:
                 make_name = name_maker(prefix, self.digits.value(), max(nums))
+        bonevn_config.set_api_key(self.bonevn_key.text().strip())
         self.worker = RunWorker(names, self.password.text(), self.timeout.value(),
                                 self.delay.value(), self.stop_on_error.isChecked(),
                                 self.auto_retry.value(), offset=offset, start_at=start_at,

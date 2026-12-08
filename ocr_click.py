@@ -145,27 +145,7 @@ DEFAULT_FLOW = [
     # hiện ra là tài khoản đã tạo xong: chờ một trong số đó rồi mới tắt Roblox.
     ("wait", "Stay in the game|For you|Unchecked", "60"),
     ("close_roblox",),
-    ("open_url", "https://www.roblox.com/my/account#!/security"),
-    # Cửa sổ ẩn danh luôn hiện thanh cookie ở cuối trang: bấm 1 lần vào chỗ trống trên trang
-    # (tiêu đề form đăng nhập) là thanh tự tắt, rồi mới nhập tên và mật khẩu.
-    ("dismiss_cookie", "Login to Roblox|=Sign in#1"),
-    # Trang đăng nhập có 2 kiểu: "Sign in" (ô "Username, email, or phone", nút "Sign in") và
-    # "Login to Roblox" (ô "Username/Email/Phone", nút "Log In"): "A|B" nhận cả hai.
-    ("type_username", "Username, email, or phone#-1|Username/Email/Phone"),
-    # Bấm thẳng vào ô Password (chữ gợi ý trong ô, là dòng "Password" dưới cùng; kiểu "Sign in"
-    # còn có dòng nhãn ở trên) rồi gõ mật khẩu. Không dùng Tab: có lúc Tab không sang ô.
-    ("password", "=Password#-1"),
-    # Nút đăng nhập: "Log In", "Sign in" hoặc "Login" tuỳ kiểu trang. Lấy dòng dưới cùng ghi
-    # đúng chữ đó (trên nó là tiêu đề "Sign in"; không lấy "Other sign-in options").
-    ("click", "=Log In#-1|=Sign in#-1|=Login#-1"),
-    # "Very Secure" chỉ có ở trang Security: chờ trang đó tải xong rồi mới lăn.
-    ("scroll", "Very Secure", "Log Out of All Other Sessions", "down"),
-    ("click", "Log Out of All Other Sessions"),
-    ("click", "=Log Out"),          # nút đỏ trong popup; "=" để không nhầm sang nút lớn
-    # Chờ hộp xác nhận tắt (đã đăng xuất các phiên khác, gồm phiên của app Roblox) rồi đóng
-    # luôn web: cửa sổ ẩn danh đóng là phiên web cũng hết, không cần đăng xuất trên web.
-    ("wait_gone", "logged out of all other sessions", "15"),
-    ("close_tab",),
+    ("get_cookie_logout",),      # BoneVN -> Chromium cookie login -> logout all
     ("roblox",),                    # mở lại Roblox
     # Màn hình Create Account hiện ra là đã thoát xong (chờ lâu vì app vừa mở lại).
     ("wait", "Create Account", "90"),
@@ -2003,6 +1983,7 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
        ("click_back", chữ, n)  bấm chữ đó; chưa hiện thì làm lại n bước bấm ngay trước rồi tìm lại
        ("wait", "A|B"[, giây]) chờ chữ A hoặc B hiện ra (không bấm)
        ("close_roblox",)       tắt hẳn app Roblox; ("roblox",) sau đó sẽ mở lại
+       ("get_cookie_logout",)  lấy cookie bằng BoneVN, mở Chromium và logout all
        ("password_tab",)       nhấn Tab sang ô kế tiếp rồi gõ PASSWORD
        ("roblox",)             quay lại làm việc trên cửa sổ Roblox
     Nếu Roblox lúc đầu bị thu nhỏ thì thu nhỏ lại khi xong, trừ khi bước cuối là lăn
@@ -2143,6 +2124,13 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             ok = dry_run or close_browser_tab(log, state)
         elif step[0] == "close_roblox":
             ok = dry_run or close_roblox(log)
+        elif step[0] == "get_cookie_logout":
+            if dry_run:
+                ok = True
+            else:
+                import cookie_flow
+                cookie_flow.run(state.get("last_name") or username, password, log)
+                ok = True
         elif step[0] == "roblox":
             state.pop("window", None)
             hwnd = find_roblox_window()

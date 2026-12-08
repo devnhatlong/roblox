@@ -87,3 +87,16 @@ Nếu đổi kích thước cửa sổ Roblox hoặc scale màn hình mà không
 ## Lưu ý
 
 Dự án chỉ bấm một nút. Không dùng để tự động điền form đăng ký, vượt captcha hay tạo tài khoản hàng loạt, vì việc đó vi phạm điều khoản của Roblox.
+
+
+## Lấy cookie sau khi tạo tài khoản
+
+Trong giao diện `app.py`, nhập **BoneVN API key** trước khi bấm Bắt đầu. Key được lưu
+trong `settings.ini` cạnh app (không đưa lên Git). Sau khi đăng ký thành công, app ghi
+`accounts_created.txt` rồi tắt Roblox. App gọi BoneVN `getcookie` cho đúng tài khoản vừa
+tạo, lưu kết quả vào `accounts_cookies.txt`, mở Chromium bằng cookie, vào trang Security
+và bấm **Log Out of All Other Sessions**. App đóng Chromium sau khi xác nhận đăng xuất, rồi mở lại Roblox.
+
+API BoneVN có thể tính phí. Khi bước này lỗi, app không tự gọi lại API. Nếu đã nhận
+cookie, chạy tiếp sẽ dùng cookie đã lưu. Chromium của Playwright được đặt tại
+`D:\Temp\Codex\ms-playwright`; `run_app.bat` dùng Python tại `D:\Python312`.

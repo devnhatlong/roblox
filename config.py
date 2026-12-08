@@ -5,9 +5,12 @@ Mirrors Settings.cs: load once, write the whole file on each change.
 from __future__ import annotations
 
 import os
+import sys
 import threading
 
-_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.ini")
+_BASE_DIR = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+             else os.path.dirname(os.path.abspath(__file__)))
+_PATH = os.path.join(_BASE_DIR, "settings.ini")
 _LOCK = threading.Lock()
 _VALUES: dict[str, str] = {}
 

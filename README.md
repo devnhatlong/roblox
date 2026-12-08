@@ -98,5 +98,5 @@ tạo, lưu kết quả vào `accounts_cookies.txt`, mở Chromium bằng cookie
 và bấm **Log Out of All Other Sessions**. App đóng Chromium sau khi xác nhận đăng xuất, rồi mở lại Roblox.
 
 API BoneVN có thể tính phí. Khi bước này lỗi, app không tự gọi lại API. Nếu đã nhận
-cookie, chạy tiếp sẽ dùng cookie đã lưu. Chromium của Playwright được đặt tại
-`D:\Temp\Codex\ms-playwright`; `run_app.bat` dùng Python tại `D:\Python312`.
+cookie, chạy tiếp sẽ dùng cookie đã lưu. Bản EXE mang sẵn Chromium, nên máy khách không cần tải riêng. Khi chạy từ mã nguồn,
+Chromium dùng `D:\Temp\Codex\ms-playwright`; `run_app.bat` dùng Python tại `D:\Python312`.

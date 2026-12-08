@@ -1,14 +1,17 @@
 """BoneVN cookie retrieval and authenticated Chromium logout flow."""
 import os
+import sys
 import tempfile
 
 import bonevn_api
 from playwright.sync_api import sync_playwright
 
-from ocr_click import CONTROL
+from ocr_click import BASE_DIR, CONTROL
 
-COOKIE_PATH = os.path.join(os.path.dirname(__file__), "accounts_cookies.txt")
-CHROMIUM_PATH = r"D:\Temp\Codex\ms-playwright"
+COOKIE_PATH = os.path.join(BASE_DIR, "accounts_cookies.txt")
+CHROMIUM_PATH = (os.path.join(sys._MEIPASS, "ms-playwright")
+                 if getattr(sys, "frozen", False)
+                 else r"D:\Temp\Codex\ms-playwright")
 
 
 def _cached_cookie(username):
@@ -50,8 +53,9 @@ def get_cookie(username, password, log):
 def logout_other_sessions(cookie, log):
     """Open an incognito Chromium session, log out other sessions, then close it."""
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = CHROMIUM_PATH
-    os.environ["TEMP"] = os.environ["TMP"] = r"D:\Temp\Codex"
-    tempfile.tempdir = r"D:\Temp\Codex"
+    if not getattr(sys, "frozen", False):
+        os.environ["TEMP"] = os.environ["TMP"] = r"D:\Temp\Codex"
+        tempfile.tempdir = r"D:\Temp\Codex"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=False, args=["--incognito"])
         try:

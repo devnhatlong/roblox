@@ -1116,6 +1116,20 @@ def selftest():
 
 
 def main():
+    if "--selftest-browser" in sys.argv:
+        import cookie_flow
+        from playwright.sync_api import sync_playwright
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = cookie_flow.CHROMIUM_PATH
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True, channel="chromium")
+                browser.close()
+            result = "OK"
+        except Exception as exc:
+            result = f"ERROR: {exc}"
+        with open(os.path.join(APP_DIR, "selftest_browser.txt"), "w", encoding="utf-8") as file:
+            file.write(result + "\n")
+        return
     if "--selftest" in sys.argv:
         selftest()
         return

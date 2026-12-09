@@ -192,7 +192,10 @@ def logout_other_sessions(cookie, username, password, log):
                     f"Không thấy nút Log Out of All Other Sessions ở {route}; {hint}.")
             CONTROL.check()
             button.click()
+            page.wait_for_timeout(1200)  # chờ popup mở và animation kết thúc
             confirm = page.get_by_role("button", name="Log Out", exact=True)
+            confirm.wait_for(state="visible", timeout=20000)
+            CONTROL.check()
             confirm.click(timeout=10000)
             confirm.wait_for(state="hidden", timeout=15000)
             log("Đã xác nhận đăng xuất các phiên Roblox khác.")

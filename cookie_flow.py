@@ -198,7 +198,8 @@ def logout_other_sessions(cookie, username, password, log):
             CONTROL.check()
             confirm.click(timeout=10000)
             confirm.wait_for(state="hidden", timeout=15000)
-            log("Đã xác nhận đăng xuất các phiên Roblox khác.")
+            log("Đã xác nhận đăng xuất các phiên Roblox khác; chờ 3 giây trước khi đóng Chromium.")
+            page.wait_for_timeout(3000)
         finally:
             browser.close()
             log("Đã đóng Chromium.")

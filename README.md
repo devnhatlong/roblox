@@ -100,3 +100,8 @@ và bấm **Log Out of All Other Sessions**. App đóng Chromium sau khi xác nh
 API BoneVN có thể tính phí. Khi bước này lỗi, app không tự gọi lại API. Nếu đã nhận
 cookie, chạy tiếp sẽ dùng cookie đã lưu. Bản EXE mang sẵn Chromium, nên máy khách không cần tải riêng. Khi chạy từ mã nguồn,
 Chromium dùng `D:\Temp\Codex\ms-playwright`; `run_app.bat` dùng Python tại `D:\Python312`.
+
+Nếu cookie đưa Chromium về màn Login, app thử đăng nhập bằng username/password vừa tạo.
+Khi Roblox yêu cầu CAPTCHA hoặc xác minh, hoàn tất trực tiếp trong cửa sổ Chromium
+trong 2 phút. Nếu vẫn không vào được trang Security, ảnh chẩn đoán được lưu ở `debug/`
+cạnh EXE; không ghi cookie hoặc mật khẩu vào log.

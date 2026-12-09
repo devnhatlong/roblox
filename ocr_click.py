@@ -136,7 +136,7 @@ def _sleep(seconds):
 DEFAULT_FLOW = [
     ("click", "Create Account"),
     ("click", "Date"),
-    ("scroll", "2020", "2013", "up", "5"),   # mỗi lượt lăn nhanh 5 nấc
+    ("scroll", "2020", "2011", "up", "5"),   # thấy 2011 để bánh xe chọn 2012
     ("click", "Confirm Birthday"),
     ("type", "Don't use your real name"),
     ("password", "At least 8 characters"),

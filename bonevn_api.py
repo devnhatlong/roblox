@@ -199,16 +199,25 @@ def get_cookies(
             r.error, r.message = "cancelled", "Cancelled."
             return r
 
-        time.sleep(3)
+        time.sleep(5)  # BoneVN requires at least 5 seconds between status polls.
 
         try:
             resp = session.get(f"{BASE_URL}/v1/orders/{r.order_id}", timeout=_TIMEOUT)
-        except requests.RequestException:
+        except requests.RequestException as ex:
+            report(f"Order status check failed: {ex}")
             continue
 
         data = _try_json(resp)
+        if data is None:
+            report(f"Order status check returned invalid response (HTTP {resp.status_code}).")
+            continue
+        if data.get("ok") is not True:
+            report(f"Order status check failed (HTTP {resp.status_code}): "
+                   f"{data.get('error') or data.get('message') or 'unknown error'}")
+            continue
         order = data.get("order") if data else None
         if not isinstance(order, dict):
+            report("Order status check returned no order data.")
             continue
 
         status = order.get("status") or status

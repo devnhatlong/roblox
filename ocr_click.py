@@ -1967,7 +1967,7 @@ def wheel_form(state, up=True, notches=FORM_WHEEL_NOTCHES):
 
 def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
               names_path=DEFAULT_NAMES, username=None, password=None, on_step=None,
-              start_at=0, info=None, replace_name=None):
+              start_at=0, info=None, replace_name=None, on_cookie_charge=None):
     """Chạy lần lượt các bước, dừng ở bước đầu tiên thất bại. Mỗi bước là:
        ("click", chữ)          hoặc một chuỗi: tìm chữ rồi bấm
        ("scroll", từ, đến)     để chuột tại chữ `từ`, lăn tới khi thấy chữ `đến`
@@ -2129,7 +2129,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 ok = True
             else:
                 import cookie_flow
-                cookie_flow.run(state.get("last_name") or username, password, log)
+                cookie_flow.run(state.get("last_name") or username, password, log,
+                                on_charge=on_cookie_charge)
                 ok = True
         elif step[0] == "roblox":
             state.pop("window", None)

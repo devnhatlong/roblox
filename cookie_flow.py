@@ -28,10 +28,12 @@ def _cached_cookie(username):
     return None
 
 
-def get_cookie(username, password, log):
+def get_cookie(username, password, log, on_charge=None):
     cookie = _cached_cookie(username)
     if cookie:
         log(f"Dùng cookie đã lưu cho {username}.")
+        if on_charge:
+            on_charge(0, False)
         return cookie
     if not username or not password:
         raise RuntimeError("Thiếu username hoặc password cho bước lấy cookie.")
@@ -41,6 +43,8 @@ def get_cookie(username, password, log):
     log(f"Đang gọi BoneVN getcookie cho {username}...")
     result = bonevn_api.get_cookies([f"{username}:{password}"], progress=log,
                                     should_cancel=lambda: CONTROL.stopped)
+    if on_charge and (result.ok or result.charged_amount):
+        on_charge(result.charged_amount, True)
     if not result.ok:
         raise RuntimeError(f"BoneVN: {result.error}: {result.message}")
     cookie = result.cookies.get(f"{username}:{password}") or result.cookies.get(username)
@@ -205,7 +209,7 @@ def logout_other_sessions(cookie, username, password, log):
             log("Đã đóng Chromium.")
 
 
-def run(username, password, log):
-    cookie = get_cookie(username, password, log)
+def run(username, password, log, on_charge=None):
+    cookie = get_cookie(username, password, log, on_charge)
     CONTROL.check()
     logout_other_sessions(cookie, username, password, log)

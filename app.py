@@ -16,6 +16,7 @@ import html
 import os
 import re
 import sys
+import threading
 import time
 from ctypes import wintypes
 from datetime import datetime
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 import ocr_click as core
+import bonevn_api
 import config as bonevn_config
 
 APP_DIR = core.BASE_DIR  # cạnh file .py, hoặc cạnh file .exe khi chạy bản đóng gói
@@ -163,6 +165,8 @@ class RunWorker(QThread):
     account_started = Signal(int)          # số dòng trong bảng
     account_finished = Signal(int, str)    # dòng, "ok" | "created" | "fail" | "stopped" | "taken"
     account_added = Signal(str)            # tên mới thêm vào cuối bảng (thay cho tên đã tồn tại)
+    cookie_cost = Signal(int, int)         # dòng, chi phí API mới (VND)
+    balance_refresh = Signal()            # tải lại số dư sau khi gọi API
     done = Signal(str, int, int)           # kết quả, dòng dừng lại, bước dừng lại (-1: không có)
 
     def __init__(self, accounts, password, timeout, delay, stop_on_error, auto_retry,
@@ -208,12 +212,17 @@ class RunWorker(QThread):
                 attempts = 0
                 while True:
                     info = {}
+                    def report_cookie_charge(amount, api_called, row=row):
+                        self.cookie_cost.emit(row, amount)
+                        if api_called:
+                            self.balance_refresh.emit()
                     try:
                         ok = core.run_steps(core.DEFAULT_FLOW, timeout=self.timeout,
                                             mode="foreground", log=self.log.emit, username=name,
                                             password=self.password, on_step=self._on_step,
                                             start_at=start, info=info,
-                                            replace_name=replace_name if start else None)
+                                            replace_name=replace_name if start else None,
+                                            on_cookie_charge=report_cookie_charge)
                     except core.StopRequested:
                         last_row, last_step = row, info.get("current_step", start)
                         self.account_finished.emit(row, "created" if self._created else "stopped")
@@ -388,6 +397,7 @@ QToolTip {{ background: {C['field']}; color: {C['text']}; border: 1px solid {C['
 
 # ---------------------------------------------------------------- cửa sổ chính
 class MainWindow(QMainWindow):
+    balance_updated = Signal(str, str)  # API key snapshot, display text
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Roblox Auto Creator")
@@ -396,7 +406,12 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(980, 640)
         self._code_mtime = self._code_time()  # để biết code bị sửa sau khi app đã mở
         self.worker = None
+        self.balance_updated.connect(self._on_balance_updated)
         self.accounts = []
+        self.table_names = []
+        self.table_status = {}
+        self.table_cost = {}
+        self.page_size = 50
         self.started_at = None
 
         root = QWidget()
@@ -446,6 +461,7 @@ class MainWindow(QMainWindow):
         self._refresh_preview()
         self._set_state("idle")
         self.log("Sẵn sàng. F1 bắt đầu · F2 tạm dừng/tiếp tục · F3 dừng.")
+        self._refresh_balance()
         if not core.find_roblox_window():
             self.log("Chưa thấy cửa sổ Roblox: khi bấm Bắt đầu sẽ tự mở Roblox.")
 
@@ -505,7 +521,7 @@ class MainWindow(QMainWindow):
         self.prefix = QLineEdit("moichoigamema")
         self.prefix.setPlaceholderText("Tiền tố, vd moichoigamema")
         self.start_no = spin(0, 9_999_999, suggest_start("moichoigamema"))
-        self.count = spin(1, 10_000, 10)
+        self.count = spin(1, 10_000, 1000)
         self.digits = spin(1, 10, 4)
         suggest = QPushButton(qta.icon("fa6s.wand-magic-sparkles", color=C["accent2"]), "")
         suggest.setObjectName("flat")
@@ -568,9 +584,17 @@ class MainWindow(QMainWindow):
         lay.addWidget(field_label("BoneVN API key"))
         self.bonevn_key = QLineEdit(bonevn_config.get_api_key())
         self.bonevn_key.setEchoMode(QLineEdit.Password)
-        self.bonevn_key.editingFinished.connect(
-            lambda: bonevn_config.set_api_key(self.bonevn_key.text().strip()))
+        self.bonevn_key.editingFinished.connect(self._save_bonevn_key)
         lay.addWidget(self.bonevn_key)
+        balance_row = QHBoxLayout()
+        self.balance_label = QLabel("Số dư BoneVN: —")
+        self.balance_label.setObjectName("hint")
+        balance_row.addWidget(self.balance_label, 1)
+        refresh_balance = QPushButton("↻ Cập nhật")
+        refresh_balance.setObjectName("flat")
+        refresh_balance.clicked.connect(self._save_bonevn_key)
+        balance_row.addWidget(refresh_balance)
+        lay.addLayout(balance_row)
 
         self.mode_group.idClicked.connect(self._on_mode)
         self.prefix.textChanged.connect(lambda *_: self._refresh_preview())
@@ -585,7 +609,7 @@ class MainWindow(QMainWindow):
         g = QGridLayout()
         g.setHorizontalSpacing(10)
         g.setVerticalSpacing(4)
-        self.timeout = spin(1, 300, 30)
+        self.timeout = spin(1, 1000, 1000)
         self.delay = spin(1, 600, 3)
         self.auto_retry = spin(1, 5, 1)
         self.auto_retry.setToolTip("Bước nào lỗi thì tự chạy lại bước đó bấy nhiêu lần trước khi báo lỗi")
@@ -676,8 +700,8 @@ class MainWindow(QMainWindow):
 
         # --- bảng kết quả
         frame, lay = card("Danh sách tài khoản", "fa6s.list-check")
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["#", "Tài khoản", "Trạng thái"])
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["#", "Tài khoản", "Trạng thái", "Phí API"])
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -687,8 +711,30 @@ class MainWindow(QMainWindow):
         h.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         h.setSectionResizeMode(1, QHeaderView.Stretch)
         h.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        h.setSectionResizeMode(3, QHeaderView.ResizeToContents)
         h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         lay.addWidget(self.table)
+        page_row = QHBoxLayout()
+        self.page_range = QLabel("0–0 / 0")
+        self.page_range.setObjectName("hint")
+        page_row.addWidget(self.page_range)
+        page_row.addStretch()
+        self.page_prev = QPushButton("‹ Trước")
+        self.page_prev.setObjectName("flat")
+        self.page_next = QPushButton("Sau ›")
+        self.page_next.setObjectName("flat")
+        self.page_select = QSpinBox()
+        self.page_select.setRange(1, 1)
+        self.page_select.setFixedWidth(70)
+        self.page_total = QLabel("/ 1")
+        self.page_total.setObjectName("hint")
+        self.page_prev.clicked.connect(lambda: self.page_select.setValue(self.page_select.value() - 1))
+        self.page_next.clicked.connect(lambda: self.page_select.setValue(self.page_select.value() + 1))
+        self.page_select.valueChanged.connect(self._render_page)
+        for widget in (self.page_prev, QLabel("Trang"), self.page_select,
+                       self.page_total, self.page_next):
+            page_row.addWidget(widget)
+        lay.addLayout(page_row)
         # nút mở file các tài khoản đã tạo (tên:mật khẩu), đặt trên hàng tiêu đề của thẻ
         open_btn = QPushButton(qta.icon("fa6s.file-lines", color=C["muted"]),
                                " Tài khoản đã tạo")
@@ -836,14 +882,48 @@ class MainWindow(QMainWindow):
                 self._hide_resume()  # đổi danh sách tài khoản: không chạy tiếp lần trước nữa
 
     def _fill_table(self, names):
-        self.table.setRowCount(len(names))
-        for i, name in enumerate(names):
-            self.table.setItem(i, 0, QTableWidgetItem(str(i + 1)))
-            self.table.setItem(i, 1, QTableWidgetItem(name))
-            self._set_row_status(i, "wait")
+        self.table_names = list(names)
+        self.table_status = {}
+        self.table_cost = {}
+        pages = max(1, (len(self.table_names) + self.page_size - 1) // self.page_size)
+        self.page_select.setRange(1, pages)
+        self.page_select.setValue(1)
+        self._render_page()
+
+    def _visible_row(self, index):
+        start = (self.page_select.value() - 1) * self.page_size
+        if start <= index < min(start + self.page_size, len(self.table_names)):
+            return index - start
+        return None
+
+    def _render_page(self, *_):
+        start = (self.page_select.value() - 1) * self.page_size
+        end = min(start + self.page_size, len(self.table_names))
+        self.table.setUpdatesEnabled(False)
+        try:
+            self.table.setRowCount(end - start)
+            for local, index in enumerate(range(start, end)):
+                self.table.setItem(local, 0, QTableWidgetItem(str(index + 1)))
+                self.table.setItem(local, 1, QTableWidgetItem(self.table_names[index]))
+                self._set_row_status(index, self.table_status.get(index, "wait"))
+                amount = self.table_cost.get(index)
+                cost_text = "—" if amount is None else f"{amount:,} ₫".replace(",", ".")
+                self.table.setItem(local, 3, QTableWidgetItem(cost_text))
+        finally:
+            self.table.setUpdatesEnabled(True)
+        pages = self.page_select.maximum()
+        self.page_total.setText(f"/ {pages}")
+        self.page_range.setText(f"{start + 1}–{end} / {len(self.table_names)}"
+                                if self.table_names else "0–0 / 0")
+        self.page_prev.setEnabled(self.page_select.value() > 1)
+        self.page_next.setEnabled(self.page_select.value() < pages)
 
     def _set_row_status(self, row, status):
-        icon, color, text = {
+        self.table_status[row] = status
+        local = self._visible_row(row)
+        if local is None:
+            return
+        icon, color, label = {
             "wait": ("fa6s.clock", C["muted"], "Chờ"),
             "run": ("fa6s.circle-play", C["accent"], "Đang chạy"),
             "ok": ("fa6s.circle-check", C["green"], "Xong"),
@@ -852,9 +932,9 @@ class MainWindow(QMainWindow):
             "stopped": ("fa6s.circle-stop", C["muted"], "Đã dừng"),
             "taken": ("fa6s.user-xmark", C["amber"], "Tên đã tồn tại"),
         }[status]
-        item = QTableWidgetItem(qta.icon(icon, color=color), f" {text}")
+        item = QTableWidgetItem(qta.icon(icon, color=color), f" {label}")
         item.setForeground(QColor(color if status != "wait" else C["muted"]))
-        self.table.setItem(row, 2, item)
+        self.table.setItem(local, 2, item)
 
     def _open_created(self):
         """Mở file accounts_created.txt bằng trình soạn thảo mặc định (vd Notepad)."""
@@ -862,6 +942,38 @@ class MainWindow(QMainWindow):
             self.log("Chưa có tài khoản nào được tạo.")
             return
         os.startfile(CREATED_PATH)
+
+    def _save_bonevn_key(self):
+        bonevn_config.set_api_key(self.bonevn_key.text().strip())
+        self._refresh_balance()
+
+    def _refresh_balance(self):
+        key = self.bonevn_key.text().strip()
+        if not key:
+            self.balance_label.setText("Số dư BoneVN: nhập API key")
+            return
+        self.balance_label.setText("Số dư BoneVN: đang tải...")
+
+        def work():
+            try:
+                result = bonevn_api.get_balance()
+                if result.ok:
+                    amount = f"{result.balance:,}".replace(",", ".")
+                    display = f"Số dư BoneVN: {amount} {result.currency}"
+                else:
+                    display = f"Số dư BoneVN: không tải được ({result.error})"
+                self.balance_updated.emit(key, display)
+            except Exception:
+                try:
+                    self.balance_updated.emit(key, "Số dư BoneVN: không tải được")
+                except RuntimeError:
+                    pass
+
+        threading.Thread(target=work, daemon=True, name="BoneVNBalance").start()
+
+    def _on_balance_updated(self, key, display):
+        if self.bonevn_key.text().strip() == key:
+            self.balance_label.setText(display)
 
     def _toggle_password(self):
         hidden = self.password.echoMode() == QLineEdit.Password
@@ -1002,6 +1114,8 @@ class MainWindow(QMainWindow):
         self.worker.step.connect(self.on_step)
         self.worker.account_started.connect(self.on_account_started)
         self.worker.account_finished.connect(self.on_account_finished)
+        self.worker.cookie_cost.connect(self.on_cookie_cost)
+        self.worker.balance_refresh.connect(self._refresh_balance)
         self.worker.done.connect(self.on_done)
         self._set_state("running")
         if start_at:
@@ -1034,18 +1148,28 @@ class MainWindow(QMainWindow):
         self.cur_name.setText(self.accounts[i])
         self.acc_label.setText(f"{i + 1} / {len(self.accounts)}")
         self._set_row_status(i, "run")
-        self.table.scrollToItem(self.table.item(i, 1))
+        self.page_select.setValue(i // self.page_size + 1)
+        local = self._visible_row(i)
+        if local is not None:
+            self.table.scrollToItem(self.table.item(local, 1))
 
     def on_account_added(self, name):
         """Thêm tên mới vào cuối bảng (thay cho một tên đã tồn tại)."""
         self.accounts.append(name)
+        self.table_names.append(name)
         row = len(self.accounts) - 1
-        self.table.setRowCount(row + 1)
-        self.table.setItem(row, 0, QTableWidgetItem(str(row + 1)))
-        self.table.setItem(row, 1, QTableWidgetItem(name))
+        pages = max(1, (len(self.table_names) + self.page_size - 1) // self.page_size)
+        self.page_select.setMaximum(pages)
         self._set_row_status(row, "wait")
+        self._render_page()
         self.acc_bar.setRange(0, len(self.accounts))
         self.acc_label.setText(f"{len(self.results)} / {len(self.accounts)}")
+
+    def on_cookie_cost(self, row, amount):
+        self.table_cost[row] = amount
+        local = self._visible_row(row)
+        if local is not None:
+            self.table.setItem(local, 3, QTableWidgetItem(f"{amount:,} ₫".replace(",", ".")))
 
     def on_account_finished(self, i, status):
         self.results[i] = status

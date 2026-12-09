@@ -105,3 +105,7 @@ Nếu cookie đưa Chromium về màn Login, app thử đăng nhập bằng user
 Khi Roblox yêu cầu CAPTCHA hoặc xác minh, hoàn tất trực tiếp trong cửa sổ Chromium
 trong 2 phút. Nếu vẫn không vào được trang Security, ảnh chẩn đoán được lưu ở `debug/`
 cạnh EXE; không ghi cookie hoặc mật khẩu vào log.
+
+Giao diện hiển thị số dư BoneVN cạnh API key và cột **Phí API** cho từng tài khoản. Sau khi lấy cookie, số dư được cập nhật; dùng cookie đã lưu hiển thị phí mới `0 ₫`.
+
+Bảng tài khoản hiển thị 50 dòng mỗi trang; dùng nút Trước/Sau hoặc nhập số trang. Khi chạy, bảng tự chuyển đến trang chứa tài khoản hiện tại; trạng thái và phí được giữ khi đổi trang.

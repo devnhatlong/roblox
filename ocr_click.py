@@ -1828,9 +1828,6 @@ MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
 SW_RESTORE = 9
 
-user32 = ctypes.windll.user32
-
-
 def _now() -> float:
     return time.monotonic()
 

@@ -1996,7 +1996,10 @@ def wait_human_check(
         if is_hold and not hold_seen:
             hold_seen = True
             deadline += HOLD_EXTRA
-            log("Phát hiện 'Press and hold' - đang tự nhấn giữ.")
+            if hold_tries:
+                log("Phát hiện 'Press and hold' - đang tự nhấn giữ.")
+            else:
+                log("Phát hiện 'Press and hold' - hãy nhấn giữ thủ công.")
             try:
                 import winsound
                 _beep(winsound.MB_ICONASTERISK)
@@ -2017,7 +2020,7 @@ def wait_human_check(
             clear = 0
             continue
 
-        if is_hold and tries_used >= hold_tries and not reported_max_tries:
+        if is_hold and hold_tries and tries_used >= hold_tries and not reported_max_tries:
             reported_max_tries = True
             log("Đã tự nhấn giữ nhiều lần chưa qua - hãy nhấn giữ thủ công.")
 

@@ -1845,7 +1845,7 @@ def _beep(kind: Optional[int] = None) -> None:
         pass
 
 
-def _send_mouse(flags: int) -> None:
+def _send_human_check_mouse(flags: int) -> None:
     user32.mouse_event(flags, 0, 0, 0, 0)
 
 
@@ -1932,7 +1932,7 @@ def _hold_mouse(
     move_mouse_to_client(hwnd, pos[0], pos[1])
     _sleep(0.2)
 
-    _send_mouse(MOUSEEVENTF_LEFTDOWN)
+    _send_human_check_mouse(MOUSEEVENTF_LEFTDOWN)
     start = _now()
     try:
         while (_now() - start) < hold_seconds:
@@ -1948,7 +1948,7 @@ def _hold_mouse(
                 except Exception:
                     pass
     finally:
-        _send_mouse(MOUSEEVENTF_LEFTUP)
+        _send_human_check_mouse(MOUSEEVENTF_LEFTUP)
 
 
 def wait_human_check(

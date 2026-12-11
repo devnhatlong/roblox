@@ -42,6 +42,9 @@ import re
 import sys
 import threading
 import time
+import ctypes
+import time
+from typing import Any, Callable, Optional, Tuple
 from ctypes import wintypes
 
 from PIL import Image
@@ -1807,58 +1810,188 @@ HOLD = [
     "press & hold",
     "press and hold",
     "hold to confirm",
-    "nhấn và giữ"
+    "nhấn và giữ",
 ]
 
 HUMAN_CHECK = [
-    "Verify you're human",
-    "confirm you're human"
+    "verify you're human",
+    "confirm you're human",
 ] + HOLD
 
-HUMAN_WAIT = 180
-HOLD_EXTRA = 20
+HUMAN_WAIT = 180.0
+HOLD_EXTRA = 20.0
 CLEAR_FRAMES = 2
-HOLD_SECONDS = 10.5  # thời gian tự nhấn giữ mỗi lần
+HOLD_SECONDS = 30.0  # thời gian tự nhấn giữ mỗi lần (giây)
 HOLD_TRIES = 3       # số lần tự nhấn giữ tối đa
 
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+SW_RESTORE = 9
 
-def _beep(kind=None):
+user32 = ctypes.windll.user32
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(max(0.0, seconds))
+
+
+def _beep(kind: Optional[int] = None) -> None:
     try:
         import winsound
-        winsound.MessageBeep(
-            kind if kind is not None
-            else winsound.MB_ICONEXCLAMATION
-        )
+        sound_type = kind if kind is not None else winsound.MB_ICONEXCLAMATION
+        winsound.MessageBeep(sound_type)
     except Exception:
         pass
 
 
-def wait_human_check(log, state, timeout=HUMAN_WAIT):
-    _beep()
+def _send_mouse(flags: int) -> None:
+    user32.mouse_event(flags, 0, 0, 0, 0)
 
+
+def _normalize_pos(pos: Any) -> Optional[Tuple[float, float]]:
+    """
+    Chuẩn hóa kết quả của find_text về tọa độ tâm (x, y) theo client area.
+    Hỗ trợ dạng (x, y) hoặc (x1, y1, x2, y2) hoặc dict có x/y/w/h.
+    """
+    if not pos:
+        return None
+
+    if isinstance(pos, dict):
+        if {"x", "y", "width", "height"} <= pos.keys():
+            return (pos["x"] + pos["width"] / 2.0, pos["y"] + pos["height"] / 2.0)
+        if {"x", "y"} <= pos.keys():
+            return (float(pos["x"]), float(pos["y"]))
+        return None
+
+    if isinstance(pos, (list, tuple)):
+        if len(pos) == 2 and all(isinstance(v, (int, float)) for v in pos):
+            return (float(pos[0]), float(pos[1]))
+        if len(pos) >= 4 and all(isinstance(v, (int, float)) for v in pos[:4]):
+            x1, y1, x2, y2 = pos[:4]
+            # Nếu x2 > x1 và y2 > y1 thì coi là bounding box
+            if x2 > x1 and y2 > y1:
+                return ((x1 + x2) / 2.0, (y1 + y2) / 2.0)
+            return (float(x1), float(y1))
+
+    return None
+
+
+def _focus_window(hwnd: int) -> None:
+    """Khôi phục nếu đang minimize và đưa cửa sổ lên trên."""
+    if not hwnd:
+        return
+    try:
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+        user32.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+
+
+def move_mouse_to_client(hwnd: int, client_x: float, client_y: float) -> None:
+    """Đổi tọa độ client của cửa sổ hwnd sang tọa độ màn hình và di chuyển chuột."""
+    pt = ctypes.wintypes.POINT(int(round(client_x)), int(round(client_y)))
+    if not user32.ClientToScreen(hwnd, ctypes.byref(pt)):
+        raise RuntimeError("Không chuyển được tọa độ client sang tọa độ màn hình.")
+    user32.SetCursorPos(pt.x, pt.y)
+
+
+def _find_hold_pos(lines: Any, find_text: Callable) -> Optional[Tuple[float, float]]:
+    for term in HOLD:
+        raw_pos = find_text(lines, term)
+        norm = _normalize_pos(raw_pos)
+        if norm is not None:
+            return norm
+    return None
+
+
+def _has_human_check(lines: Any, find_text: Callable) -> bool:
+    for term in HUMAN_CHECK:
+        if find_text(lines, term):
+            return True
+    return False
+
+
+def _hold_mouse(
+    hwnd: int,
+    pos: Tuple[float, float],
+    hold_seconds: float,
+    capture_window: Optional[Callable] = None,
+    read_lines: Optional[Callable] = None,
+    find_text: Optional[Callable] = None,
+    poll_interval: float = 1.0,
+) -> None:
+    """
+    Đưa cửa sổ lên trước, di chuyển chuột tới tâm nút, nhấn giữ trong hold_seconds
+    và luôn thả chuột ở khối finally. Nếu truyền đủ hàm OCR thì kiểm tra định kỳ
+    để dừng giữ sớm nếu nút đã biến mất.
+    """
+    _focus_window(hwnd)
+    _sleep(0.15)
+    move_mouse_to_client(hwnd, pos[0], pos[1])
+    _sleep(0.2)
+
+    _send_mouse(MOUSEEVENTF_LEFTDOWN)
+    start = _now()
+    try:
+        while (_now() - start) < hold_seconds:
+            remaining = hold_seconds - (_now() - start)
+            _sleep(min(poll_interval, remaining))
+
+            if capture_window and read_lines and find_text:
+                try:
+                    img = capture_window(hwnd)
+                    lines = read_lines(img)
+                    if _find_hold_pos(lines, find_text) is None:
+                        break
+                except Exception:
+                    pass
+    finally:
+        _send_mouse(MOUSEEVENTF_LEFTUP)
+
+
+def wait_human_check(
+    log: Callable[[str], None],
+    state: Any,
+    target_window: Callable[[Any], int],
+    capture_window: Callable[[int], Any],
+    read_lines: Callable[[Any], Any],
+    find_text: Callable[[Any, str], Any],
+    timeout: float = HUMAN_WAIT,
+    hold_seconds: float = HOLD_SECONDS,
+    hold_tries: int = HOLD_TRIES,
+) -> bool:
+    _beep()
     log("Đang chờ xác minh người thật...")
 
     deadline = _now() + timeout
     hold_seen = False
-    hold_tries = 0
+    tries_used = 0
+    reported_max_tries = False
     clear = 0
 
     while _now() < deadline:
         _sleep(1.5)
 
-        hwnd = _target_window(state)
+        hwnd = target_window(state)
+        if not hwnd:
+            clear = 0
+            continue
+
         try:
             img = capture_window(hwnd)
-        except (RuntimeError, TypeError):
+        except (RuntimeError, TypeError, OSError):
             clear = 0
             continue
 
         lines = read_lines(img)
-
-        # Vị trí (tọa độ client) của chữ "Press and hold" đầu tiên tìm thấy, hoặc None.
-        hold_pos = next((p for p in (find_text(lines, t) for t in HOLD) if p), None)
+        hold_pos = _find_hold_pos(lines, find_text)
         is_hold = hold_pos is not None
-        is_check = any(find_text(lines, t) for t in HUMAN_CHECK)
+        is_check = is_hold or _has_human_check(lines, find_text)
 
         if is_hold and not hold_seen:
             hold_seen = True
@@ -1870,29 +2003,29 @@ def wait_human_check(log, state, timeout=HUMAN_WAIT):
             except Exception:
                 pass
 
-        if is_hold and hold_tries < HOLD_TRIES:
-            hold_tries += 1
-            log(f"Nhấn giữ lần {hold_tries}/{HOLD_TRIES} ({HOLD_SECONDS:g} giây)...")
-            # Đổi tọa độ client -> màn hình và đưa cửa sổ lên trước.
-            move_mouse_to(hwnd, *hold_pos)
-            _sleep(0.2)
-            _send_mouse(MOUSEEVENTF_LEFTDOWN)
-            try:
-                _sleep(HOLD_SECONDS)
-            finally:
-                _send_mouse(MOUSEEVENTF_LEFTUP)
+        if is_hold and tries_used < hold_tries:
+            tries_used += 1
+            log(f"Nhấn giữ lần {tries_used}/{hold_tries} ({hold_seconds:g} giây)...")
+            _hold_mouse(
+                hwnd=hwnd,
+                pos=hold_pos,
+                hold_seconds=hold_seconds,
+                capture_window=capture_window,
+                read_lines=read_lines,
+                find_text=find_text,
+            )
             clear = 0
-            continue  # chụp lại màn hình rồi mới kết luận
-        if is_hold and hold_tries == HOLD_TRIES:
-            hold_tries += 1  # chỉ báo một lần
+            continue
+
+        if is_hold and tries_used >= hold_tries and not reported_max_tries:
+            reported_max_tries = True
             log("Đã tự nhấn giữ nhiều lần chưa qua - hãy nhấn giữ thủ công.")
 
-        if is_hold or is_check:
+        if is_check:
             clear = 0
             continue
 
         clear += 1
-
         if clear >= CLEAR_FRAMES:
             log("Bảng xác minh đã tắt, làm tiếp.")
             return True

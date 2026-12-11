@@ -94,11 +94,14 @@ Dự án chỉ bấm một nút. Không dùng để tự động điền form đ
 Trong giao diện `app.py`, nhập **BoneVN API key** trước khi bấm Bắt đầu. Key được lưu
 trong `settings.ini` cạnh app (không đưa lên Git). Sau khi đăng ký thành công, app ghi
 `accounts_created.txt` rồi tắt Roblox. App gọi BoneVN `getcookie` cho đúng tài khoản vừa
-tạo, lưu kết quả vào `accounts_cookies.txt`, mở Chromium bằng cookie, vào trang Security
+tạo, lưu kết quả vào `accounts_cookies.txt`. Sau đó app gọi `bypasscookie` với
+`options.region = "FR"`, lưu cookie mới vào `accounts_bypass_cookies.txt`, rồi mở Chromium
+bằng cookie mới và vào trang Security
 và bấm **Log Out of All Other Sessions**. App đóng Chromium sau khi xác nhận đăng xuất, rồi mở lại Roblox.
 
 API BoneVN có thể tính phí. Khi bước này lỗi, app không tự gọi lại API. Nếu đã nhận
-cookie, chạy tiếp sẽ dùng cookie đã lưu. Bản EXE mang sẵn Chromium, nên máy khách không cần tải riêng. Khi chạy từ mã nguồn,
+cookie, chạy tiếp sẽ dùng cookie đã lưu; kết quả Bypass FR cũng được dùng lại nếu đã lưu.
+Bản EXE mang sẵn Chromium, nên máy khách không cần tải riêng. Khi chạy từ mã nguồn,
 Chromium dùng `D:\Temp\Codex\ms-playwright`; `run_app.bat` dùng Python tại `D:\Python312`.
 
 Nếu cookie đưa Chromium về màn Login, app thử đăng nhập bằng username/password vừa tạo.
@@ -106,6 +109,7 @@ Khi Roblox yêu cầu CAPTCHA hoặc xác minh, hoàn tất trực tiếp trong 
 trong 2 phút. Nếu vẫn không vào được trang Security, ảnh chẩn đoán được lưu ở `debug/`
 cạnh EXE; không ghi cookie hoặc mật khẩu vào log.
 
-Giao diện hiển thị số dư BoneVN cạnh API key và cột **Phí API** cho từng tài khoản. Sau khi lấy cookie, số dư được cập nhật; dùng cookie đã lưu hiển thị phí mới `0 ₫`.
+Giao diện hiển thị số dư BoneVN cạnh API key và cột **Phí API** cho từng tài khoản.
+Cột này cộng phí thực tế của Get Cookie và Bypass Cookie FR; số dư được cập nhật sau mỗi lệnh API.
 
 Bảng tài khoản hiển thị 50 dòng mỗi trang; dùng nút Trước/Sau hoặc nhập số trang. Khi chạy, bảng tự chuyển đến trang chứa tài khoản hiện tại; trạng thái và phí được giữ khi đổi trang.

@@ -13,4 +13,5 @@ dist/
 settings.ini
 
 accounts_cookies.txt
+accounts_bypass_cookies.txt
 bin/

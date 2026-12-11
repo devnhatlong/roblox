@@ -148,7 +148,7 @@ DEFAULT_FLOW = [
     # hiện ra là tài khoản đã tạo xong: chờ một trong số đó rồi mới tắt Roblox.
     ("wait", "Stay in the game|For you|Unchecked", "60"),
     ("close_roblox",),
-    ("get_cookie_logout",),      # BoneVN -> Chromium cookie login -> logout all
+    ("get_cookie_logout",),      # BoneVN Get Cookie -> Bypass Cookie FR -> Chromium logout all
     ("roblox",),                    # mở lại Roblox
     # Màn hình Create Account hiện ra là đã thoát xong (chờ lâu vì app vừa mở lại).
     ("wait", "Create Account", "90"),
@@ -2119,7 +2119,7 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
        ("click_back", chữ, n)  bấm chữ đó; chưa hiện thì làm lại n bước bấm ngay trước rồi tìm lại
        ("wait", "A|B"[, giây]) chờ chữ A hoặc B hiện ra (không bấm)
        ("close_roblox",)       tắt hẳn app Roblox; ("roblox",) sau đó sẽ mở lại
-       ("get_cookie_logout",)  lấy cookie bằng BoneVN, mở Chromium và logout all
+       ("get_cookie_logout",)  lấy cookie, Bypass Cookie FR, mở Chromium và logout all
        ("password_tab",)       nhấn Tab sang ô kế tiếp rồi gõ PASSWORD
        ("roblox",)             quay lại làm việc trên cửa sổ Roblox
     Nếu Roblox lúc đầu bị thu nhỏ thì thu nhỏ lại khi xong, trừ khi bước cuối là lăn

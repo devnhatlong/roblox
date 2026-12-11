@@ -106,7 +106,7 @@ def _extract_cookie(results) -> str:
     if isinstance(results, str):
         raw = results
     elif isinstance(results, dict):
-        for key in ("cookie", "cookies", ".ROBLOSECURITY", "roblosecurity",
+        for key in ("cookie", "new_cookie", "cookies", ".ROBLOSECURITY", "roblosecurity",
                     "security_token", "securitytoken", "token", "value"):
             val = results.get(key)
             if isinstance(val, str):
@@ -123,14 +123,15 @@ def _extract_cookie(results) -> str:
     return raw
 
 
-def get_cookies(
+def run_order(
+    service: str,
     accounts: Iterable[str],
+    options: dict | None = None,
     progress: Progress | None = None,
     timeout: float = 600.0,
     should_cancel: Callable[[], bool] | None = None,
 ) -> OrderResult:
-    """Run getcookie for the given 'user:pass' lines. Blocks until the order
-    finishes or times out. Mirrors BoneVNAPI.GetCookies."""
+    """Submit a BoneVN service order, poll it, and return per-account results."""
     r = OrderResult()
 
     def report(s: str) -> None:
@@ -153,11 +154,14 @@ def get_cookies(
     session.headers.update(_headers())
 
     # --- Submit -----------------------------------------------------------
-    report(f"Submitting {len(acc_list)} account(s)...")
+    report(f"Submitting {service}: {len(acc_list)} account(s)...")
     try:
+        payload = {"service": service, "accounts": acc_list}
+        if options:
+            payload["options"] = options
         resp = session.post(
             f"{BASE_URL}/v1/orders",
-            json={"service": "getcookie", "accounts": acc_list},
+            json=payload,
             headers={"Idempotency-Key": str(uuid.uuid4())},  # avoid double-charging on resend
             timeout=_TIMEOUT,
         )
@@ -266,7 +270,7 @@ def get_cookies(
         if item.get("billable") is True:
             billed_accounts.append(account)
 
-    # Split the order total evenly across billed accounts (getcookie is flat per-account).
+    # Split the order total evenly across billed accounts (both services have a per-account price).
     billed = r.billable_count if r.billable_count > 0 else len(billed_accounts)
     if billed > 0 and r.charged_amount > 0:
         unit = r.charged_amount // billed
@@ -281,3 +285,14 @@ def get_cookies(
     r.ok = True
     report(f"Done: {len(r.cookies)} cookie(s), {len(r.failed)} failed.")
     return r
+
+
+def get_cookies(
+    accounts: Iterable[str],
+    progress: Progress | None = None,
+    timeout: float = 600.0,
+    should_cancel: Callable[[], bool] | None = None,
+) -> OrderResult:
+    """Run the getcookie service for username:password lines."""
+    return run_order("getcookie", accounts, progress=progress, timeout=timeout,
+                     should_cancel=should_cancel)

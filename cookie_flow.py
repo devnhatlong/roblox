@@ -12,15 +12,16 @@ from playwright.sync_api import sync_playwright
 from ocr_click import BASE_DIR, CONTROL
 
 COOKIE_PATH = os.path.join(BASE_DIR, "accounts_cookies.txt")
+BYPASS_COOKIE_PATH = os.path.join(BASE_DIR, "accounts_bypass_cookies.txt")
 CHROMIUM_PATH = (os.path.join(sys._MEIPASS, "ms-playwright")
                  if getattr(sys, "frozen", False)
                  else r"D:\Temp\Codex\ms-playwright")
 
 
-def _cached_cookie(username):
-    if not os.path.exists(COOKIE_PATH):
+def _cached_cookie(username, path=COOKIE_PATH):
+    if not os.path.exists(path):
         return None
-    with open(COOKIE_PATH, encoding="utf-8") as file:
+    with open(path, encoding="utf-8") as file:
         for line in file:
             name, separator, cookie = line.rstrip("\r\n").partition(":")
             if separator and name == username and cookie:
@@ -55,6 +56,33 @@ def get_cookie(username, password, log, on_charge=None):
         file.write(f"{username}:{cookie}\n")
     log(f"Đã lưu cookie cho {username}.")
     return cookie
+
+
+def bypass_cookie_fr(username, cookie, log, on_charge=None):
+    cached = _cached_cookie(username, BYPASS_COOKIE_PATH)
+    if cached:
+        log(f"Dùng Bypass Cookie FR đã lưu cho {username}.")
+        return cached
+    if not cookie:
+        raise RuntimeError("Thiếu cookie cho bước Bypass Cookie FR.")
+    CONTROL.check()
+    log(f"Đang gọi BoneVN Bypass Cookie (FR) cho {username}...")
+    result = bonevn_api.run_order(
+        "bypasscookie", [cookie], options={"region": "FR"}, progress=log,
+        should_cancel=lambda: CONTROL.stopped,
+    )
+    if on_charge and (result.ok or result.charged_amount):
+        on_charge(result.charged_amount, True)
+    if not result.ok:
+        raise RuntimeError(f"BoneVN Bypass Cookie FR: {result.error}: {result.message}")
+    new_cookie = next(iter(result.cookies.values()), None)
+    if not new_cookie:
+        detail = next(iter(result.failed.values()), None) or "không có cookie mới"
+        raise RuntimeError(f"BoneVN Bypass Cookie FR thất bại cho {username}: {detail}")
+    with open(BYPASS_COOKIE_PATH, "a", encoding="utf-8") as file:
+        file.write(f"{username}:{new_cookie}\n")
+    log(f"Đã lưu Bypass Cookie FR cho {username}.")
+    return new_cookie
 
 
 LOGOUT_TEXT = re.compile(
@@ -211,5 +239,7 @@ def logout_other_sessions(cookie, username, password, log):
 
 def run(username, password, log, on_charge=None):
     cookie = get_cookie(username, password, log, on_charge)
+    CONTROL.check()
+    cookie = bypass_cookie_fr(username, cookie, log, on_charge)
     CONTROL.check()
     logout_other_sessions(cookie, username, password, log)

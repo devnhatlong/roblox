@@ -59,7 +59,7 @@ STEP_NAMES = {
     "close_roblox": "Tắt Roblox", "wait": "Chờ", "close_tab": "Đóng web",
     "click_once": "Bấm 1 lần", "wait_gone": "Chờ tắt",
     "click_if": "Bấm nếu có", "dismiss_cookie": "Tắt thanh cookie",
-    "get_cookie_logout": "Lấy cookie và đăng xuất phiên khác",
+    "get_cookie_logout": "Lấy cookie, Bypass FR và đăng xuất phiên khác",
 }
 
 
@@ -210,10 +210,13 @@ class RunWorker(QThread):
                 self.log.emit(f"=== Tài khoản {row + 1}: {name}"
                               + (f"  (chạy tiếp từ bước {start + 1})" if start else ""))
                 attempts = 0
+                total_cookie_cost = 0
                 while True:
                     info = {}
                     def report_cookie_charge(amount, api_called, row=row):
-                        self.cookie_cost.emit(row, amount)
+                        nonlocal total_cookie_cost
+                        total_cookie_cost += amount
+                        self.cookie_cost.emit(row, total_cookie_cost)
                         if api_called:
                             self.balance_refresh.emit()
                     try:

@@ -4,6 +4,7 @@ import re
 import sys
 import tempfile
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import bonevn_api
@@ -16,6 +17,17 @@ BYPASS_COOKIE_PATH = os.path.join(BASE_DIR, "accounts_bypass_cookies.txt")
 CHROMIUM_PATH = (os.path.join(sys._MEIPASS, "ms-playwright")
                  if getattr(sys, "frozen", False)
                  else r"D:\Temp\Codex\ms-playwright")
+
+
+def chromium_launch_kwargs(playwright):
+    """Use the bundled Chromium even if Playwright expects another revision."""
+    expected = Path(playwright.chromium.executable_path)
+    if expected.is_file():
+        return {}
+    installed = sorted(Path(CHROMIUM_PATH).glob("chromium-*/chrome-win64/chrome.exe"))
+    if not installed:
+        raise RuntimeError(f"Không tìm thấy Chromium trong {CHROMIUM_PATH}.")
+    return {"executable_path": str(installed[-1])}
 
 
 def _cached_cookie(username, path=COOKIE_PATH):
@@ -197,7 +209,9 @@ def logout_other_sessions(cookie, username, password, log):
         os.environ["TEMP"] = os.environ["TMP"] = r"D:\Temp\Codex"
         tempfile.tempdir = r"D:\Temp\Codex"
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=False, args=["--incognito"])
+        browser = playwright.chromium.launch(
+            headless=False, args=["--incognito"], **chromium_launch_kwargs(playwright)
+        )
         try:
             context = browser.new_context()
             context.add_cookies([{"name": ".ROBLOSECURITY", "value": cookie,

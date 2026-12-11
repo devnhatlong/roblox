@@ -1249,7 +1249,9 @@ def main():
         os.environ["PLAYWRIGHT_BROWSERS_PATH"] = cookie_flow.CHROMIUM_PATH
         try:
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(headless=True, channel="chromium")
+                browser = playwright.chromium.launch(
+                    headless=True, **cookie_flow.chromium_launch_kwargs(playwright)
+                )
                 browser.close()
             result = "OK"
         except Exception as exc:

@@ -37,15 +37,13 @@ Cách dùng:
 """
 import argparse
 import ctypes
+from ctypes import wintypes
 import os
 import re
 import sys
 import threading
 import time
-import ctypes
-import time
 from typing import Any, Callable, Optional, Tuple
-from ctypes import wintypes
 
 from PIL import Image
 
@@ -1892,7 +1890,7 @@ HUMAN_CHECK = [
 HUMAN_WAIT = 180.0
 HOLD_EXTRA = 20.0
 CLEAR_FRAMES = 2
-HOLD_SECONDS = 30.0  # thời gian tự nhấn giữ mỗi lần (giây)
+HOLD_SECONDS = 10.0  # thời gian tự nhấn giữ mỗi lần (giây)
 HOLD_TRIES = 3       # số lần tự nhấn giữ tối đa
 
 MOUSEEVENTF_LEFTDOWN = 0x0002
@@ -2071,11 +2069,11 @@ def wait_human_check(
                 try:
                     _focus_window(hwnd)
                     move_mouse_to_client(hwnd, *hold_pos)
-                    _send_mouse(MOUSEEVENTF_LEFTDOWN)
+                    _send_human_check_mouse(MOUSEEVENTF_LEFTDOWN)
                     try:
                         _sleep(10.0)
                     finally:
-                        _send_mouse(MOUSEEVENTF_LEFTUP)
+                        _send_human_check_mouse(MOUSEEVENTF_LEFTUP)
                     log("Đã đưa chuột tới 'Press and hold' - hãy nhấn giữ thủ công.")
                 except (RuntimeError, OSError) as exc:
                     log(f"Không đưa được chuột tới nút xác minh: {exc}")
@@ -2320,10 +2318,11 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             watch = texts + (HUMAN_CHECK if "Unchecked" in texts else [])
             found = dry_run or wait_for_any(watch, wait, log, state)
             while found in HUMAN_CHECK:
-                # Xác minh là trạng thái trung gian, chưa chứng minh tài khoản đã tạo xong.
-                # Người dùng tự giữ nút; chỉ tiếp tục khi popup biến mất rồi thấy màn Home.
+                # Tự nhấn giữ nút xác minh tối đa HOLD_TRIES lần, mỗi lần HOLD_SECONDS giây;
+                # chỉ tiếp tục khi bảng xác minh tắt rồi thấy màn Home.
                 verified = wait_human_check(log, state, _target_window, capture_window,
-                                            read_lines, find_text, hold_tries=0)
+                                            read_lines, find_text, hold_seconds=HOLD_SECONDS,
+                                            hold_tries=HOLD_TRIES)
                 found = wait_for_any(watch, wait, log, state) if verified else None
             if pending and found in USERNAME_ERRORS:
                 state["check_name"] = pending

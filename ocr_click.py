@@ -67,6 +67,8 @@ PASSWORD = "123456kl"
 STAY_IN_FRONT = True
 
 
+
+
 # ---------------------------------------------------------------- tạm dừng / dừng
 class StopRequested(Exception):
     """Ném ra khi người dùng bấm dừng hẳn (CONTROL.stop())."""
@@ -146,6 +148,7 @@ DEFAULT_FLOW = [
     ("click", "Create Account#-1"),
     # Popup "Stay in the game", hoặc màn hình Home (chữ "For you", nhãn "Unchecked" cạnh tên)
     # hiện ra là tài khoản đã tạo xong: chờ một trong số đó rồi mới tắt Roblox.
+    # Nếu có "Press and hold", chờ người dùng xác minh xong rồi tiếp tục chờ màn hình này.
     ("wait", "Stay in the game|For you|Unchecked", "60"),
     ("close_roblox",),
     ("get_cookie_logout",),      # BoneVN Get Cookie -> Bypass Cookie FR -> Chromium logout all
@@ -885,6 +888,7 @@ def wait_for_any(texts, timeout, log=print, state=None):
     state = state if state is not None else {}
     deadline = _now() + timeout
     while _now() < deadline:
+        CONTROL.check()
         hwnd = _target_window(state)
         if not hwnd:
             _sleep(1)
@@ -2039,6 +2043,7 @@ def wait_human_check(
     clear = 0
 
     while _now() < deadline:
+        CONTROL.check()
         _sleep(1.5)
 
         hwnd = target_window(state)
@@ -2063,7 +2068,17 @@ def wait_human_check(
             if hold_tries:
                 log("Phát hiện 'Press and hold' - đang tự nhấn giữ.")
             else:
-                log("Phát hiện 'Press and hold' - hãy nhấn giữ thủ công.")
+                try:
+                    _focus_window(hwnd)
+                    move_mouse_to_client(hwnd, *hold_pos)
+                    _send_mouse(MOUSEEVENTF_LEFTDOWN)
+                    try:
+                        _sleep(10.0)
+                    finally:
+                        _send_mouse(MOUSEEVENTF_LEFTUP)
+                    log("Đã đưa chuột tới 'Press and hold' - hãy nhấn giữ thủ công.")
+                except (RuntimeError, OSError) as exc:
+                    log(f"Không đưa được chuột tới nút xác minh: {exc}")
             try:
                 import winsound
                 _beep(winsound.MB_ICONASTERISK)
@@ -2302,7 +2317,14 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             if pending and not dry_run:
                 # Lỗi tên có thể hiện trễ (sau khi đã bấm Create Account): canh luôn ở đây.
                 texts += USERNAME_ERRORS
-            found = dry_run or wait_for_any(texts, wait, log, state)
+            watch = texts + (HUMAN_CHECK if "Unchecked" in texts else [])
+            found = dry_run or wait_for_any(watch, wait, log, state)
+            while found in HUMAN_CHECK:
+                # Xác minh là trạng thái trung gian, chưa chứng minh tài khoản đã tạo xong.
+                # Người dùng tự giữ nút; chỉ tiếp tục khi popup biến mất rồi thấy màn Home.
+                verified = wait_human_check(log, state, _target_window, capture_window,
+                                            read_lines, find_text, hold_tries=0)
+                found = wait_for_any(watch, wait, log, state) if verified else None
             if pending and found in USERNAME_ERRORS:
                 state["check_name"] = pending
                 name_taken(delay=0, wait=0, err=found)

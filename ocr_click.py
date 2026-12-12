@@ -2062,10 +2062,17 @@ def wait_human_check(
     timeout: float = HUMAN_WAIT,
     hold_seconds: float = HOLD_SECONDS,
     hold_tries: int = HOLD_TRIES,
-) -> bool:
+) -> Tuple[bool, int]:
+    """Chờ và tự nhấn giữ nút xác minh người thật (tối đa `hold_tries` lần nếu bảng
+    xác minh hiện lại). Trả về `(passed, tries_used)` để bước gọi biết đã phải nhấn
+    giữ mấy lần:
+      - `tries_used == 1`: trang tự redirect vào trong.
+      - `tries_used >= 2`: khi xác minh xong thường bị out về form Create Account
+        nên cần kiểm tra và bấm lại nút Create Account#-1."""
     _beep()
     log("Đang chờ xác minh người thật...")
 
+    effective_tries = hold_tries if hold_tries and hold_tries > 0 else HOLD_TRIES
     deadline = _now() + timeout
     hold_seen = False
     tries_used = 0
@@ -2101,29 +2108,17 @@ def wait_human_check(
         if is_hold and not hold_seen:
             hold_seen = True
             deadline += HOLD_EXTRA
-            if hold_tries:
-                log(f"Phát hiện 'Press and hold' tại ({int(hold_pos[0])}, {int(hold_pos[1])}) - đang tự nhấn giữ.")
-            else:
-                try:
-                    sx, sy = _move_and_focus_hold(hwnd, hold_pos)
-                    log(f"Đã đưa chuột tới ({sx}, {sy}), bắt đầu nhấn giữ 10s...")
-                    _send_mouse(MOUSEEVENTF_LEFTDOWN)
-                    try:
-                        _sleep(10.0)
-                    finally:
-                        _send_mouse(MOUSEEVENTF_LEFTUP)
-                    log("Đã thả chuột sau 10s - nếu chưa qua hãy nhấn giữ thủ công.")
-                except Exception as exc:
-                    log(f"Không đưa/giữ được chuột tại nút xác minh: {exc}")
+            log(f"Phát hiện 'Press and hold' tại ({int(hold_pos[0])}, {int(hold_pos[1])}) - đang tự nhấn giữ.")
             try:
                 import winsound
                 _beep(winsound.MB_ICONASTERISK)
             except Exception:
                 pass
 
-        if is_hold and tries_used < hold_tries:
+        if is_hold and tries_used < effective_tries:
             tries_used += 1
-            log(f"Nhấn giữ lần {tries_used}/{hold_tries} ({hold_seconds:g} giây)...")
+            deadline += hold_seconds + 5.0
+            log(f"Nhấn giữ lần {tries_used}/{effective_tries} ({hold_seconds:g} giây)...")
             try:
                 _hold_mouse(
                     hwnd=hwnd,
@@ -2135,10 +2130,12 @@ def wait_human_check(
                 )
             except Exception as exc:
                 log(f"Lỗi khi tự nhấn giữ lần {tries_used}: {exc}")
+            # Chờ một nhịp sau khi thả chuột xem bảng xác minh tắt hẳn hay hiện lại lần nữa
+            _sleep(1.5)
             clear = 0
             continue
 
-        if is_hold and hold_tries and tries_used >= hold_tries and not reported_max_tries:
+        if is_hold and tries_used >= effective_tries and not reported_max_tries:
             reported_max_tries = True
             log("Đã tự nhấn giữ nhiều lần chưa qua - hãy nhấn giữ thủ công.")
 
@@ -2148,11 +2145,11 @@ def wait_human_check(
 
         clear += 1
         if clear >= CLEAR_FRAMES:
-            log("Bảng xác minh đã tắt, làm tiếp.")
-            return True
+            log(f"Bảng xác minh đã tắt (đã nhấn giữ {tries_used} lần), làm tiếp.")
+            return True, tries_used
 
     log("Hết giờ chờ xác minh người thật.")
-    return False
+    return False, tries_used
 
 def _expected_after(steps, i):
     """Chữ phải thấy sau khi bấm ở bước `i` (= chữ mà bước kế tiếp sẽ tìm), hoặc None nếu
@@ -2179,7 +2176,9 @@ def _confirm_click(text, expect, timeout, mode, log, state):
     def wait_expect(wait):
         found = wait_for_any([expect] + HUMAN_CHECK, wait, lambda *_: None, state)
         if found in HUMAN_CHECK:
-            if not wait_human_check(log, state):
+            verified, _ = wait_human_check(log, state, _target_window, capture_window,
+                                           read_lines, find_text)
+            if not verified:
                 return False
             found = wait_for_any([expect], timeout, log, state)
         return bool(found)
@@ -2360,10 +2359,30 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             found = dry_run or wait_for_any(watch, wait, log, state)
             while found in HUMAN_CHECK:
                 # Xác minh là trạng thái trung gian, chưa chứng minh tài khoản đã tạo xong.
-                # Người dùng tự giữ nút; chỉ tiếp tục khi popup biến mất rồi thấy màn Home.
-                verified = wait_human_check(log, state, _target_window, capture_window,
-                                            read_lines, find_text, hold_tries=0)
-                found = wait_for_any(watch, wait, log, state) if verified else None
+                # Nếu bảng hiện lại sau lần giữ 1, wait_human_check tự nhấn giữ tiếp (tối đa HOLD_TRIES lần).
+                verified, tries_used = wait_human_check(
+                    log, state, _target_window, capture_window,
+                    read_lines, find_text, hold_tries=HOLD_TRIES
+                )
+                if not verified:
+                    found = None
+                    break
+                if tries_used >= 2:
+                    # Trường hợp phải xác minh >= 2 lần: sau khi qua xác minh, trang thường bị out
+                    # về lại form Create Account thay vì tự redirect vào trong -> kiểm tra nhanh,
+                    # nếu thấy form Create Account (chưa vào Home) thì bấm lại Create Account#-1.
+                    log("Xác minh nhiều lần xong: kiểm tra xem có bị văng lại form Create Account không...")
+                    after_multi = wait_for_any(watch + ["Create Account#-1"], 8, log, state)
+                    if after_multi == "Create Account#-1":
+                        log("Bị văng lại form Create Account sau xác minh nhiều lần -> bấm lại 'Create Account#-1'.")
+                        ocr_find_and_click("Create Account#-1", timeout, mode, log, dry_run, state)
+                        found = wait_for_any(watch, wait, log, state)
+                        continue
+                    elif after_multi is not None:
+                        found = after_multi
+                        continue
+                # Trường hợp xác minh 1 lần (hoặc chưa thấy form): chờ trang tự redirect vào trong.
+                found = wait_for_any(watch, wait, log, state)
             if pending and found in USERNAME_ERRORS:
                 state["check_name"] = pending
                 name_taken(delay=0, wait=0, err=found)

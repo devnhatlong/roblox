@@ -521,9 +521,10 @@ class MainWindow(QMainWindow):
         g.setContentsMargins(0, 0, 0, 0)
         g.setHorizontalSpacing(10)
         g.setVerticalSpacing(4)
-        self.prefix = QLineEdit("moichoigamema")
+        self._saved_prefix = bonevn_config.get("NamePrefix").strip() or "moichoigamema"
+        self.prefix = QLineEdit(self._saved_prefix)
         self.prefix.setPlaceholderText("Tiền tố, vd moichoigamema")
-        self.start_no = spin(0, 9_999_999, suggest_start("moichoigamema"))
+        self.start_no = spin(0, 9_999_999, suggest_start(self._saved_prefix))
         self.count = spin(1, 10_000, 1000)
         self.digits = spin(1, 10, 4)
         suggest = QPushButton(qta.icon("fa6s.wand-magic-sparkles", color=C["accent2"]), "")
@@ -601,6 +602,7 @@ class MainWindow(QMainWindow):
 
         self.mode_group.idClicked.connect(self._on_mode)
         self.prefix.textChanged.connect(lambda *_: self._refresh_preview())
+        self.prefix.editingFinished.connect(self._save_prefix)
         for w in (self.start_no, self.count, self.digits):
             w.valueChanged.connect(lambda *_: self._refresh_preview())
         self.skip_used.toggled.connect(lambda *_: self._refresh_preview())
@@ -950,6 +952,14 @@ class MainWindow(QMainWindow):
         bonevn_config.set_api_key(self.bonevn_key.text().strip())
         self._refresh_balance()
 
+    def _save_prefix(self):
+        prefix = self.prefix.text().strip()
+        if not prefix or prefix == self._saved_prefix:
+            return
+        bonevn_config.set("NamePrefix", prefix)
+        self._saved_prefix = prefix
+        self.start_no.setValue(suggest_start(prefix))
+
     def _refresh_balance(self):
         key = self.bonevn_key.text().strip()
         if not key:
@@ -1070,6 +1080,7 @@ class MainWindow(QMainWindow):
         if self.state != "idle":
             return
         self._warn_if_code_changed()
+        self._save_prefix()
         names, _ = self._load_accounts()
         if not names:
             self.log("Không có tài khoản nào để chạy.")

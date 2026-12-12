@@ -867,6 +867,8 @@ def wait_for_text(text, timeout, log=print, state=None):
         if _fix_already_running(lines, state, log):
             deadline = max(deadline, _now() + LAUNCH_WAIT)
             continue
+        if "agree" not in text.lower() and _click_updated_agreements_if_present(hwnd, img, lines, log):
+            continue
         pos = find_text(lines, text)
         if not pos:
             pos = find_text(read_lines_zoom(img), text)  # chữ nhỏ: đọc lại vùng giữa phóng to
@@ -904,6 +906,8 @@ def wait_for_any(texts, timeout, log=print, state=None):
             continue
         if not any(t in ALREADY_RUNNING for t in texts) and _fix_already_running(lines, state, log):
             deadline = max(deadline, _now() + LAUNCH_WAIT)
+            continue
+        if not any("agree" in t.lower() for t in texts) and _click_updated_agreements_if_present(hwnd, img, lines, log):
             continue
         for zoom in (False, True):
             if zoom:
@@ -1588,6 +1592,26 @@ def _open_private(url, log=print):
     return True
 
 
+UPDATED_AGREEMENTS_TITLE = "Updated Agreements"
+AGREE_BUTTON_TEXT = "=I Agree"
+
+
+def _click_updated_agreements_if_present(hwnd, img, lines, log=print):
+    """Nếu đang hiện bảng "Updated Agreements" thì bấm nút "I Agree" rồi trả về True."""
+    if not find_text(lines, UPDATED_AGREEMENTS_TITLE) and not find_text(lines, AGREE_BUTTON_TEXT):
+        zoom_lines = read_lines_zoom(img)
+        if not find_text(zoom_lines, UPDATED_AGREEMENTS_TITLE) and not find_text(zoom_lines, AGREE_BUTTON_TEXT):
+            return False
+        lines = zoom_lines
+    pos = find_text(lines, AGREE_BUTTON_TEXT) or find_text(lines, "I Agree")
+    if not pos:
+        return False
+    log(f"Thấy bảng '{UPDATED_AGREEMENTS_TITLE}': bấm 'I Agree' tại ({pos[0]}, {pos[1]})...")
+    click_foreground(hwnd, *pos)
+    _sleep(0.8)
+    return True
+
+
 def open_url(url, log=print, dry_run=False, state=None, wait=30, title_hint="roblox"):
     """Mở `url` bằng trình duyệt mặc định rồi chờ cửa sổ trình duyệt có tiêu đề chứa
     `title_hint` (ưu tiên cửa sổ đang ở trước). Từ đây về sau các bước làm việc trên cửa sổ
@@ -1632,6 +1656,12 @@ def open_url(url, log=print, dry_run=False, state=None, wait=30, title_hint="rob
     wait_for_any(["Username, email, or phone", "Username/Email/Phone", "Very Secure",
                   "Log Out of All Other"], wait, lambda *_: None, page)
     wait_screen_stable(hwnd)
+    try:
+        cur_img = capture_window(hwnd)
+        if _click_updated_agreements_if_present(hwnd, cur_img, read_lines(cur_img), log):
+            wait_screen_stable(hwnd)
+    except Exception:
+        pass
     if BROWSER_ZOOM_STEPS:
         set_browser_zoom()
         log(f"Phóng to trang web {BROWSER_ZOOM_STEPS} nấc.")
@@ -2062,17 +2092,10 @@ def wait_human_check(
     timeout: float = HUMAN_WAIT,
     hold_seconds: float = HOLD_SECONDS,
     hold_tries: int = HOLD_TRIES,
-) -> Tuple[bool, int]:
-    """Chờ và tự nhấn giữ nút xác minh người thật (tối đa `hold_tries` lần nếu bảng
-    xác minh hiện lại). Trả về `(passed, tries_used)` để bước gọi biết đã phải nhấn
-    giữ mấy lần:
-      - `tries_used == 1`: trang tự redirect vào trong.
-      - `tries_used >= 2`: khi xác minh xong thường bị out về form Create Account
-        nên cần kiểm tra và bấm lại nút Create Account#-1."""
+) -> bool:
     _beep()
     log("Đang chờ xác minh người thật...")
 
-    effective_tries = hold_tries if hold_tries and hold_tries > 0 else HOLD_TRIES
     deadline = _now() + timeout
     hold_seen = False
     tries_used = 0
@@ -2108,17 +2131,29 @@ def wait_human_check(
         if is_hold and not hold_seen:
             hold_seen = True
             deadline += HOLD_EXTRA
-            log(f"Phát hiện 'Press and hold' tại ({int(hold_pos[0])}, {int(hold_pos[1])}) - đang tự nhấn giữ.")
+            if hold_tries:
+                log(f"Phát hiện 'Press and hold' tại ({int(hold_pos[0])}, {int(hold_pos[1])}) - đang tự nhấn giữ.")
+            else:
+                try:
+                    sx, sy = _move_and_focus_hold(hwnd, hold_pos)
+                    log(f"Đã đưa chuột tới ({sx}, {sy}), bắt đầu nhấn giữ 10s...")
+                    _send_mouse(MOUSEEVENTF_LEFTDOWN)
+                    try:
+                        _sleep(10.0)
+                    finally:
+                        _send_mouse(MOUSEEVENTF_LEFTUP)
+                    log("Đã thả chuột sau 10s - nếu chưa qua hãy nhấn giữ thủ công.")
+                except Exception as exc:
+                    log(f"Không đưa/giữ được chuột tại nút xác minh: {exc}")
             try:
                 import winsound
                 _beep(winsound.MB_ICONASTERISK)
             except Exception:
                 pass
 
-        if is_hold and tries_used < effective_tries:
+        if is_hold and tries_used < hold_tries:
             tries_used += 1
-            deadline += hold_seconds + 5.0
-            log(f"Nhấn giữ lần {tries_used}/{effective_tries} ({hold_seconds:g} giây)...")
+            log(f"Nhấn giữ lần {tries_used}/{hold_tries} ({hold_seconds:g} giây)...")
             try:
                 _hold_mouse(
                     hwnd=hwnd,
@@ -2130,12 +2165,10 @@ def wait_human_check(
                 )
             except Exception as exc:
                 log(f"Lỗi khi tự nhấn giữ lần {tries_used}: {exc}")
-            # Chờ một nhịp sau khi thả chuột xem bảng xác minh tắt hẳn hay hiện lại lần nữa
-            _sleep(1.5)
             clear = 0
             continue
 
-        if is_hold and tries_used >= effective_tries and not reported_max_tries:
+        if is_hold and hold_tries and tries_used >= hold_tries and not reported_max_tries:
             reported_max_tries = True
             log("Đã tự nhấn giữ nhiều lần chưa qua - hãy nhấn giữ thủ công.")
 
@@ -2145,11 +2178,11 @@ def wait_human_check(
 
         clear += 1
         if clear >= CLEAR_FRAMES:
-            log(f"Bảng xác minh đã tắt (đã nhấn giữ {tries_used} lần), làm tiếp.")
-            return True, tries_used
+            log("Bảng xác minh đã tắt, làm tiếp.")
+            return True
 
     log("Hết giờ chờ xác minh người thật.")
-    return False, tries_used
+    return False
 
 def _expected_after(steps, i):
     """Chữ phải thấy sau khi bấm ở bước `i` (= chữ mà bước kế tiếp sẽ tìm), hoặc None nếu
@@ -2176,9 +2209,7 @@ def _confirm_click(text, expect, timeout, mode, log, state):
     def wait_expect(wait):
         found = wait_for_any([expect] + HUMAN_CHECK, wait, lambda *_: None, state)
         if found in HUMAN_CHECK:
-            verified, _ = wait_human_check(log, state, _target_window, capture_window,
-                                           read_lines, find_text)
-            if not verified:
+            if not wait_human_check(log, state):
                 return False
             found = wait_for_any([expect], timeout, log, state)
         return bool(found)
@@ -2359,30 +2390,10 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             found = dry_run or wait_for_any(watch, wait, log, state)
             while found in HUMAN_CHECK:
                 # Xác minh là trạng thái trung gian, chưa chứng minh tài khoản đã tạo xong.
-                # Nếu bảng hiện lại sau lần giữ 1, wait_human_check tự nhấn giữ tiếp (tối đa HOLD_TRIES lần).
-                verified, tries_used = wait_human_check(
-                    log, state, _target_window, capture_window,
-                    read_lines, find_text, hold_tries=HOLD_TRIES
-                )
-                if not verified:
-                    found = None
-                    break
-                if tries_used >= 2:
-                    # Trường hợp phải xác minh >= 2 lần: sau khi qua xác minh, trang thường bị out
-                    # về lại form Create Account thay vì tự redirect vào trong -> kiểm tra nhanh,
-                    # nếu thấy form Create Account (chưa vào Home) thì bấm lại Create Account#-1.
-                    log("Xác minh nhiều lần xong: kiểm tra xem có bị văng lại form Create Account không...")
-                    after_multi = wait_for_any(watch + ["Create Account#-1"], 8, log, state)
-                    if after_multi == "Create Account#-1":
-                        log("Bị văng lại form Create Account sau xác minh nhiều lần -> bấm lại 'Create Account#-1'.")
-                        ocr_find_and_click("Create Account#-1", timeout, mode, log, dry_run, state)
-                        found = wait_for_any(watch, wait, log, state)
-                        continue
-                    elif after_multi is not None:
-                        found = after_multi
-                        continue
-                # Trường hợp xác minh 1 lần (hoặc chưa thấy form): chờ trang tự redirect vào trong.
-                found = wait_for_any(watch, wait, log, state)
+                # Người dùng tự giữ nút; chỉ tiếp tục khi popup biến mất rồi thấy màn Home.
+                verified = wait_human_check(log, state, _target_window, capture_window,
+                                            read_lines, find_text, hold_tries=0)
+                found = wait_for_any(watch, wait, log, state) if verified else None
             if pending and found in USERNAME_ERRORS:
                 state["check_name"] = pending
                 name_taken(delay=0, wait=0, err=found)

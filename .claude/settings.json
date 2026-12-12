@@ -1,7 +1,9 @@
 {
   "permissions": {
     "allow": [
-      "Bash(wc -l *.py)"
+      "Bash(wc -l *.py)",
+      "PowerShell(cmd /c build_exe.bat > build\\\\build_log.txt; $LASTEXITCODE; Get-Content build\\\\build_log.txt -Tail 5)",
+      "PowerShell(cmd /c \"d:\\\\Project\\\\Roblox\\\\build_exe.bat\" > d:\\\\Project\\\\Roblox\\\\build\\\\build_log.txt 2>&1; $LASTEXITCODE; Get-Content d:\\\\Project\\\\Roblox\\\\build\\\\build_log.txt -Tail 5)"
     ]
   }
 }

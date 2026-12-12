@@ -118,9 +118,9 @@ def _extract_cookie(results) -> str:
         return ""
 
     marker = raw.find("_|WARNING")
-    if marker > 0:
-        raw = raw[marker:]
-    return raw
+    if marker < 0:
+        return ""
+    return raw[marker:]
 
 
 def run_order(

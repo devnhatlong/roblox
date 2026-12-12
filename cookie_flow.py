@@ -37,7 +37,9 @@ def _cached_cookie(username, path=COOKIE_PATH):
         for line in file:
             name, separator, cookie = line.rstrip("\r\n").partition(":")
             if separator and name == username and cookie:
-                return cookie
+                valid_cookie = bonevn_api._extract_cookie(cookie)
+                if valid_cookie:
+                    return valid_cookie
     return None
 
 

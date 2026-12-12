@@ -139,7 +139,7 @@ def _sleep(seconds):
 DEFAULT_FLOW = [
     ("click", "Create Account"),
     ("click", "Date"),
-    ("scroll", "2020", "2011", "up", "5"),   # thấy 2011 để bánh xe chọn 2012
+    ("year", "2020", "2012"),  # đọc năm đang chọn và tự xác định chiều lăn
     ("click", "Confirm Birthday"),
     ("type", "Don't use your real name"),
     ("password", "At least 8 characters"),
@@ -1166,6 +1166,73 @@ def _safe_notches(lines, target, notches):
     return max(1, min(notches, dist - 2))
 
 
+def _year_at_selection(lines, x, y):
+    """Đọc năm tại hàng đang chọn, không nhầm với năm ở trên/dưới bánh xe."""
+    candidates = []
+    for text, (left, top, width, height) in lines:
+        value = text.strip()
+        if not re.fullmatch(r"(?:19|20)\d{2}", value):
+            continue
+        cx, cy = left + width / 2, top + height / 2
+        if abs(cx - x) <= 90 and abs(cy - y) <= 30:
+            candidates.append((abs(cy - y), int(value)))
+    return min(candidates)[1] if candidates else None
+
+
+def ocr_select_birth_year(anchor, target, timeout=30, log=print, dry_run=False,
+                          state=None, max_scrolls=60):
+    """Chọn chính xác năm ở hàng giữa; thử một nấc để biết chiều cuộn thực tế."""
+    if state is None:
+        state = {}
+    hwnd, img, pos = wait_for_text(anchor, timeout, log, state)
+    if not pos:
+        return False
+    if dry_run:
+        return True
+    year_x, year_y = pos
+    goal = int(target)
+
+    def read_selected(image):
+        return _year_at_selection(read_lines(image), year_x, year_y)
+
+    current = read_selected(img)
+    if current is None:
+        log("Không đọc được năm đang chọn ở hàng giữa.")
+        return False
+    move_mouse_to(hwnd, year_x, year_y)
+    log(f"Năm đang chọn: {current}; cần chọn {goal}.")
+    if current == goal:
+        return True
+
+    direction = 1  # thử lăn lên một nấc rồi đo năm mới
+    no_change = 0
+    for _ in range(max_scrolls):
+        CONTROL.check()
+        previous = current
+        _send_wheel(direction)
+        _sleep(0.4)
+        current = read_selected(capture_window(hwnd))
+        if current is None:
+            log("Không đọc được năm sau khi lăn; dừng để tránh chọn sai ngày sinh.")
+            return False
+        if current == goal:
+            log(f"Đã chọn đúng năm {goal} ở hàng giữa.")
+            return True
+        if current == previous:
+            no_change += 1
+            if no_change >= 2:
+                log("Lăn cả hai chiều nhưng năm không thay đổi.")
+                return False
+            direction = -direction
+            continue
+        no_change = 0
+        if abs(current - goal) >= abs(previous - goal):
+            direction = -direction
+        log(f"Năm đang chọn: {current}; lăn {'lên' if direction > 0 else 'xuống'} tiếp.")
+    log(f"Đã lăn {max_scrolls} nấc mà chưa chọn được năm {goal}.")
+    return False
+
+
 def ocr_scroll_to(anchor, target, timeout=30, log=print, dry_run=False, state=None,
                   max_scrolls=60, direction="up", notches=1):
     """Tìm chữ `anchor` (vd "2020"), để chuột thật tại đó rồi lăn (`direction`: "up" hoặc
@@ -2171,7 +2238,9 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
         if on_step:
             on_step(i, len(steps), step)
         log(f"--- Bước {i + 1}/{len(steps)}: {step[0]} {' -> '.join(step[1:])}")
-        if step[0] == "scroll":
+        if step[0] == "year":
+            ok = ocr_select_birth_year(step[1], step[2], timeout, log, dry_run, state)
+        elif step[0] == "scroll":
             # ("scroll", từ, đến, "up"/"down"[, số nấc mỗi lượt])
             down = len(step) > 3 and step[3] == "down"
             notches = (int(step[4]) if len(step) > 4

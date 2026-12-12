@@ -52,7 +52,7 @@ C = dict(bg="#0e1016", card="#161922", field="#1d212c", border="#272c39", hover=
          green="#3ecf8e", red="#ff5d6c", amber="#f6b54a")
 
 STEP_NAMES = {
-    "click": "Bấm", "scroll": "Lăn", "type": "Gõ tên", "password": "Gõ mật khẩu",
+    "click": "Bấm", "scroll": "Lăn", "year": "Chọn năm", "type": "Gõ tên", "password": "Gõ mật khẩu",
     "close": "Đóng popup", "try": "Thử bấm", "done_if": "Kiểm tra", "open_url": "Mở web",
     "type_username": "Gõ tên (web)", "password_tab": "Tab + mật khẩu",
     "click_rightmost": "Bấm biểu tượng", "roblox": "Về Roblox", "click_back": "Bấm xác nhận",

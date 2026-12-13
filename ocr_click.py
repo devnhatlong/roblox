@@ -147,7 +147,7 @@ DEFAULT_FLOW = [
     # Popup "Stay in the game", hoặc màn hình Home (chữ "For you", nhãn "Unchecked" cạnh tên)
     # hiện ra là tài khoản đã tạo xong: chờ một trong số đó rồi mới tắt Roblox.
     # Nếu có "Press and hold", chờ người dùng xác minh xong rồi tiếp tục chờ màn hình này.
-    ("wait", "Stay in the game|For you|Unchecked", "60"),
+    ("wait", "Stay in the game|For you|Unchecked|Home|Charts|Marketplace", "90"),
     ("close_roblox",),
     ("get_cookie_logout",),      # BoneVN Get Cookie -> Bypass Cookie FR -> Chromium logout all
     ("roblox",),                    # mở lại Roblox
@@ -1917,13 +1917,15 @@ HOLD = [
 HUMAN_CHECK = [
     "verify you're human",
     "confirm you're human",
+    "hold the button",
+    "reference id",
 ] + HOLD
 
 HUMAN_WAIT = 180.0
 HOLD_EXTRA = 20.0
-CLEAR_FRAMES = 2
+CLEAR_FRAMES = 4
 HOLD_SECONDS = 10.0  # thời gian tự nhấn giữ mỗi lần (giây)
-HOLD_TRIES = 3       # số lần tự nhấn giữ tối đa
+HOLD_TRIES = 8       # số lần tự nhấn giữ tối đa
 
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
@@ -2209,7 +2211,8 @@ def _confirm_click(text, expect, timeout, mode, log, state):
     def wait_expect(wait):
         found = wait_for_any([expect] + HUMAN_CHECK, wait, lambda *_: None, state)
         if found in HUMAN_CHECK:
-            if not wait_human_check(log, state):
+            if not wait_human_check(log, state, _target_window, capture_window,
+                                   read_lines, find_text, hold_tries=0):
                 return False
             found = wait_for_any([expect], timeout, log, state)
         return bool(found)
@@ -2386,18 +2389,42 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             if pending and not dry_run:
                 # Lỗi tên có thể hiện trễ (sau khi đã bấm Create Account): canh luôn ở đây.
                 texts += USERNAME_ERRORS
-            watch = texts + (HUMAN_CHECK if "Unchecked" in texts else [])
+            watch = texts + (HUMAN_CHECK if any(k in texts for k in ("Unchecked", "For you", "Home")) else [])
             found = dry_run or wait_for_any(watch, wait, log, state)
-            while found in HUMAN_CHECK:
+            verify_rounds = 0
+            while found in HUMAN_CHECK and verify_rounds < 8:
+                verify_rounds += 1
                 # Xác minh là trạng thái trung gian, chưa chứng minh tài khoản đã tạo xong.
                 # Người dùng tự giữ nút; chỉ tiếp tục khi popup biến mất rồi thấy màn Home.
                 verified = wait_human_check(log, state, _target_window, capture_window,
                                             read_lines, find_text, hold_tries=0)
-                found = wait_for_any(watch, wait, log, state) if verified else None
+                if not verified:
+                    found = None
+                    break
+                found = wait_for_any(watch + ["Create Account#-1"] + HUMAN_CHECK, min(wait, 25), log, state)
+                if found == "Create Account#-1":
+                    log("Sau xác minh ra form tạo acc: bấm 'Create Account#-1' để redirect...")
+                    if ocr_find_and_click("Create Account#-1", timeout, mode, log, dry_run, state):
+                        found = wait_for_any(watch + HUMAN_CHECK, wait, log, state)
+                    else:
+                        found = None
+                        break
             if pending and found in USERNAME_ERRORS:
                 state["check_name"] = pending
                 name_taken(delay=0, wait=0, err=found)
                 ok = False
+            elif not found and not dry_run and i > 0 and steps[i - 1][0] == "click":
+                hwnd_cur = _target_window(state)
+                if hwnd_cur:
+                    try:
+                        cur_lines = read_lines(capture_window(hwnd_cur))
+                        if find_text(cur_lines, steps[i - 1][1]):
+                            log(f"Đang ở màn '{steps[i - 1][1]}' chưa qua: bấm lại rồi chờ tiếp...")
+                            if ocr_find_and_click(steps[i - 1][1], timeout, mode, log, dry_run, state):
+                                found = wait_for_any(watch, wait, log, state)
+                    except Exception:
+                        pass
+                ok = bool(found)
             else:
                 ok = bool(found)
         elif step[0] == "dismiss_cookie":

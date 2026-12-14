@@ -2395,13 +2395,16 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             while found in HUMAN_CHECK and verify_rounds < 8:
                 verify_rounds += 1
                 # Xác minh là trạng thái trung gian, chưa chứng minh tài khoản đã tạo xong.
-                # Người dùng tự giữ nút; chỉ tiếp tục khi popup biến mất rồi thấy màn Home.
+                # Tự nhấn giữ tối đa HOLD_TRIES lần nếu nút còn hiện / hiện lại; chỉ tiếp tục khi bảng xác minh tắt.
                 verified = wait_human_check(log, state, _target_window, capture_window,
-                                            read_lines, find_text, hold_tries=0)
+                                            read_lines, find_text, hold_tries=HOLD_TRIES)
                 if not verified:
                     found = None
                     break
                 found = wait_for_any(watch + ["Create Account#-1"] + HUMAN_CHECK, min(wait, 25), log, state)
+                if found in HUMAN_CHECK:
+                    log(f"Vẫn còn xác minh ({found}): tiếp tục xử lý lượt {verify_rounds + 1}...")
+                    continue
                 if found == "Create Account#-1":
                     log("Sau xác minh ra form tạo acc: bấm 'Create Account#-1' để redirect...")
                     if ocr_find_and_click("Create Account#-1", timeout, mode, log, dry_run, state):

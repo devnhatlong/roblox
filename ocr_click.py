@@ -2452,9 +2452,28 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 ok = True
             else:
                 import cookie_flow
-                cookie_flow.run(state.get("last_name") or username, password, log,
-                                on_charge=on_cookie_charge)
-                ok = True
+                max_api_retries = 5
+                ok = False
+                for api_attempt in range(1, max_api_retries + 1):
+                    CONTROL.check()
+                    try:
+                        res = cookie_flow.run(
+                            state.get("last_name") or username,
+                            password,
+                            log,
+                            on_charge=on_cookie_charge,
+                        )
+                        if res is False:
+                            raise RuntimeError("cookie_flow.run trả về False")
+                        ok = True
+                        break
+                    except StopRequested:
+                        raise
+                    except Exception as exc:
+                        log(f"Lỗi get_cookie_logout (lần {api_attempt}/{max_api_retries}): {exc}")
+                        if api_attempt < max_api_retries:
+                            log("Tự gọi lại get_cookie_logout sau 2s...")
+                            _sleep(2.0)
         elif step[0] == "roblox":
             state.pop("window", None)
             hwnd = find_roblox_window()

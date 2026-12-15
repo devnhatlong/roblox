@@ -1019,17 +1019,22 @@ def close_roblox(log=print, settle=None):
 # Tắt Roblox xong chờ thêm bấy nhiêu giây cho Windows dọn xong rồi mới mở lại.
 ROBLOX_EXIT_SETTLE = 3
 PROCESS_TERMINATE = 0x0001
-# Chữ trên hộp lỗi khi mở Roblox lúc bản trước chưa tắt hẳn.
-ALREADY_RUNNING = ["already running", "Something went wrong launching"]
+# Chữ trên hộp lỗi khi mở Roblox (bản trước chưa tắt hẳn hoặc lỗi kết nối server Roblox).
+ALREADY_RUNNING = [
+    "already running",
+    "Something went wrong launching",
+    "error when communicating with Roblox servers",
+    "communicating with Roblox servers",
+]
 
 
 def _fix_already_running(lines, state, log=print):
-    """Cửa sổ Roblox đang hiện hộp lỗi "This game is already running": tắt hẳn Roblox rồi mở
-    lại. Chỉ xét khi đang làm việc trên Roblox (không phải trình duyệt).
+    """Cửa sổ Roblox đang hiện hộp lỗi khởi động / mất kết nối server Roblox: tắt hẳn Roblox
+    rồi mở lại. Chỉ xét khi đang làm việc trên Roblox (không phải trình duyệt).
     Trả về True nếu đã xử lý (người gọi nên chụp lại màn hình)."""
     if (state or {}).get("window") or not any(find_text(lines, t) for t in ALREADY_RUNNING):
         return False
-    log("Roblox báo 'game is already running': tắt hẳn rồi mở lại...")
+    log("Roblox báo lỗi khởi động / kết nối server: tắt hẳn rồi mở lại...")
     close_roblox(log, settle=0)
     _sleep(3)
     open_roblox_and_wait(log)
@@ -1038,8 +1043,8 @@ def _fix_already_running(lines, state, log=print):
 
 def open_roblox_and_wait(log=print):
     """Mở app Roblox rồi chờ cửa sổ hiện ra (tối đa LAUNCH_WAIT giây). Nếu hiện hộp lỗi
-    "This game is already running" thì tắt hẳn Roblox, chờ rồi mở lại (tối đa 3 lần).
-    Trả về HWND hoặc None."""
+    "This game is already running" hoặc "error when communicating with Roblox servers"
+    thì tắt hẳn Roblox, chờ rồi mở lại (tối đa 3 lần). Trả về HWND hoặc None."""
     if _roblox_pids() and not find_roblox_window():
         # Roblox còn chạy ngầm không có cửa sổ: mở lên sẽ báo "already running".
         log("Roblox đang chạy ngầm (không có cửa sổ): tắt hẳn trước khi mở.")
@@ -1064,7 +1069,7 @@ def open_roblox_and_wait(log=print):
             wait_screen_stable(hwnd, quiet=1.5, timeout=10)
             _sleep(1.0)
             return hwnd
-        log(f"Roblox báo 'game is already running' (lần {attempt}): tắt hẳn rồi mở lại...")
+        log(f"Roblox báo '{found}' (lần {attempt}): tắt hẳn rồi mở lại...")
         close_roblox(log, settle=0)
         _sleep(3)
     log("Không mở lại được Roblox.")

@@ -612,7 +612,11 @@ def _dismiss_home_popup(lines, log, state):
         if find_text(lines, t):
             log(f"Có popup đè lên màn hình Home: bấm '{t.lstrip('=')}' để tắt.")
             ocr_find_and_click(t, 5, "foreground", log, False, state, retries=2)
-            _sleep(0.8)
+            # Chờ hiệu ứng tắt popup (lớp phủ tối mờ dần) xong: còn lớp phủ thì dò nút ☰ sai.
+            hwnd = _target_window(state)
+            if hwnd:
+                wait_screen_stable(hwnd, quiet=1.0, timeout=6)
+            _sleep(0.5)
             return True
     return False
 
@@ -654,13 +658,20 @@ def click_menu_button(timeout=30, log=print, dry_run=False, state=None, tries=4)
         if dry_run:
             return True
         attempt += 1
-        log(f"Bấm nút menu 3 gạch tại ({pos[0]}, {pos[1]})"
-            + (" (có chấm xanh)" if blue else "") + f" - lần {attempt}.")
+        log(f"Rê chuột vào nút menu 3 gạch tại ({pos[0]}, {pos[1]})"
+            + (" (có chấm xanh)" if blue else "") + f" rồi bấm - lần {attempt}.")
+        # Đưa chuột vào nút và để yên một lúc cho app nhận hover, rồi mới nhấn.
+        move_mouse_to(hwnd, *pos)
+        _sleep(0.6)
         click_foreground(hwnd, *pos)
         if wait_for_any(MENU_OPENED, 5, lambda *_: None, state):
             log("Bảng menu đã mở.")
             return True
         log("Bấm rồi nhưng chưa thấy bảng menu mở.")
+        try:
+            save_debug(capture_window(hwnd), "menu-not-open", log)
+        except RuntimeError:
+            pass
     log("Không mở được bảng menu.")
     return False
 

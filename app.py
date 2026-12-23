@@ -40,12 +40,15 @@ USED_PATH = core._used_path(core.DEFAULT_NAMES)
 CREATED_PATH = os.path.join(APP_DIR, "accounts_created.txt")
 TAKEN_PATH = core._taken_path(core.DEFAULT_NAMES)  # names_taken.txt: tên đã tồn tại
 
-# Bước chờ popup "Stay in the game" sau khi bấm Create Account: qua được bước này là tài khoản
-# đã thực sự được tạo.
-CREATE_STEP = next(i for i, s in enumerate(core.DEFAULT_FLOW)
-                   if s[0] == "wait" and "Stay in the game" in s[1])
-# Bước gõ username: tên bị báo đã tồn tại thì tên kế tiếp chạy tiếp từ bước này (form vẫn mở).
-TYPE_STEP = next(i for i, s in enumerate(core.DEFAULT_FLOW) if s[0] == "type")
+def create_step(flow):
+    """Bước chờ popup "Stay in the game" sau khi bấm Create Account: qua được bước này là tài
+    khoản đã thực sự được tạo."""
+    return next(i for i, s in enumerate(flow) if s[0] == "wait" and "Stay in the game" in s[1])
+
+
+def cookie_step(flow):
+    """Bước lấy cookie qua API (có thể đã tính phí), hoặc None nếu kịch bản không có."""
+    return next((i for i, s in enumerate(flow) if s[0] == "get_cookie_logout"), None)
 
 C = dict(bg="#0e1016", card="#161922", field="#1d212c", border="#272c39", hover="#232838",
          text="#e7e9f0", muted="#8a91a6", accent="#7c8cff", accent2="#9aa6ff",
@@ -170,7 +173,7 @@ class RunWorker(QThread):
     done = Signal(str, int, int)           # kết quả, dòng dừng lại, bước dừng lại (-1: không có)
 
     def __init__(self, accounts, password, timeout, delay, stop_on_error, auto_retry,
-                 offset=0, start_at=0, make_name=None):
+                 offset=0, start_at=0, make_name=None, flow=None):
         """`accounts`: các tên cần chạy; tên đầu tiên ứng với dòng `offset` trong bảng và
         chạy từ bước `start_at` (để chạy tiếp sau lỗi). `make_name()`: sinh thêm tên mới khi
         một tên bị báo đã tồn tại (chế độ tăng dần), để vẫn đủ số tài khoản."""
@@ -179,15 +182,22 @@ class RunWorker(QThread):
         self.timeout, self.delay, self.stop_on_error = timeout, delay, stop_on_error
         self.auto_retry, self.offset, self.start_at = auto_retry, offset, start_at
         self.make_name = make_name
+        self.flow = flow or core.DEFAULT_FLOW
+        self.create_step = create_step(self.flow)
+        self.cookie_step = cookie_step(self.flow)
         self._created = False
         self._name = None
 
-    def _on_step(self, i, n, step):
-        if i > CREATE_STEP and not self._created:
+    def _mark_created(self):
+        if not self._created:
             self._created = True
             append_line(USED_PATH, self._name)
             append_line(CREATED_PATH, f"{self._name}:{self.password}")
             self.log.emit(f"✔ Đã tạo tài khoản {self._name}")
+
+    def _on_step(self, i, n, step):
+        if i > self.create_step:
+            self._mark_created()
         self.step.emit(i, n, step_text(step))
 
     def run(self):
@@ -205,7 +215,7 @@ class RunWorker(QThread):
                 replace_name, replace = replace, None
                 core.CONTROL.check()
                 # Chạy tiếp từ sau bước tạo tài khoản: tài khoản này đã được tạo và ghi lại rồi.
-                self._name, self._created = name, start > CREATE_STEP
+                self._name, self._created = name, start > self.create_step
                 self.account_started.emit(row)
                 self.log.emit(f"=== Tài khoản {row + 1}: {name}"
                               + (f"  (chạy tiếp từ bước {start + 1})" if start else ""))
@@ -220,7 +230,7 @@ class RunWorker(QThread):
                         if api_called:
                             self.balance_refresh.emit()
                     try:
-                        ok = core.run_steps(core.DEFAULT_FLOW, timeout=self.timeout,
+                        ok = core.run_steps(self.flow, timeout=self.timeout,
                                             mode="foreground", log=self.log.emit, username=name,
                                             password=self.password, on_step=self._on_step,
                                             start_at=start, info=info,
@@ -234,8 +244,11 @@ class RunWorker(QThread):
                         self.log.emit(f"Lỗi: {e}")
                         ok = False
                         info.setdefault("failed_step", info.get("current_step", start))
-                    if (info.get("failed_step") == next(i for i, s in enumerate(core.DEFAULT_FLOW)
-                                                         if s[0] == "get_cookie_logout")):
+                    if ok:
+                        # Kịch bản kết thúc ngay ở bước chờ tạo xong (v2): vẫn ghi là đã tạo.
+                        self._mark_created()
+                    if (self.cookie_step is not None
+                            and info.get("failed_step") == self.cookie_step):
                         break  # API có thể đã tính phí: không tự gửi lại
                     if (ok or "name_taken" in info or attempts >= self.auto_retry
                             or "failed_step" not in info):
@@ -465,6 +478,7 @@ class MainWindow(QMainWindow):
         self._set_state("idle")
         self.log("Sẵn sàng. F1 bắt đầu · F2 tạm dừng/tiếp tục · F3 dừng.")
         self._refresh_balance()
+        core.ROBLOX_VARIANT = "player" if self.script_v2.isChecked() else "store"
         if not core.find_roblox_window():
             self.log("Chưa thấy cửa sổ Roblox: khi bấm Bắt đầu sẽ tự mở Roblox.")
 
@@ -629,11 +643,27 @@ class MainWindow(QMainWindow):
         self.stop_on_error.setChecked(True)
         self.keep_front = QCheckBox("Giữ Roblox ở trước khi chạy")
         self.keep_front.setChecked(core.STAY_IN_FRONT)
+        self.script_v2 = QCheckBox("Kịch bản v2 (Roblox Player, không dùng bản MS Store)")
+        self.script_v2.setToolTip("Mở Roblox Player cài từ web, chạy tới bước chờ tài khoản "
+                                  "tạo xong. Không lấy cookie nên không cần BoneVN API key.")
+        self.script_v2.setChecked(bonevn_config.get("ScriptV2") == "1")
+        self.script_v2.toggled.connect(self._on_script_v2)
         lay.addWidget(self.stop_on_error)
         lay.addWidget(self.keep_front)
+        lay.addWidget(self.script_v2)
         self.inputs += [self.timeout, self.delay, self.auto_retry, self.stop_on_error,
-                        self.keep_front]
+                        self.keep_front, self.script_v2]
         return frame
+
+    def _current_flow(self):
+        return core.V2_FLOW if self.script_v2.isChecked() else core.DEFAULT_FLOW
+
+    def _on_script_v2(self, on):
+        bonevn_config.set("ScriptV2", "1" if on else "0")
+        core.ROBLOX_VARIANT = "player" if on else "store"
+        self._hide_resume()  # số bước của 2 kịch bản khác nhau: bỏ điểm chạy tiếp cũ
+        self.log("Đã chọn kịch bản v2 (Roblox Player)." if on
+                 else "Đã chọn kịch bản gốc (Roblox Microsoft Store).")
 
     def _build_controls_card(self):
         frame, lay = card()
@@ -801,8 +831,6 @@ class MainWindow(QMainWindow):
         row.setSpacing(8)
         row.addWidget(field_label("Chạy tiếp từ bước"))
         self.resume_step = QComboBox()
-        for i, step in enumerate(core.DEFAULT_FLOW):
-            self.resume_step.addItem(f"{i + 1}.  {step_text(step)}")
         self.resume_step.setMaxVisibleItems(15)
         row.addWidget(self.resume_step, 1)
         back = QPushButton(qta.icon("fa6s.backward-step", color=C["text"]), " Lùi 1 bước")
@@ -820,11 +848,17 @@ class MainWindow(QMainWindow):
         return self.resume_box
 
     def _show_resume(self, row, step):
+        flow = self._current_flow()
+        if step >= len(flow):
+            return
         self.resume = (row, step)
+        self.resume_step.clear()
+        for i, s in enumerate(flow):
+            self.resume_step.addItem(f"{i + 1}.  {step_text(s)}")
         self.resume_step.setCurrentIndex(step)
         self.resume_msg.setText(
             f"<b>{html.escape(self.accounts[row])}</b> dừng ở bước <b>{step + 1}</b>: "
-            f"{html.escape(step_text(core.DEFAULT_FLOW[step]))}. Chọn bước rồi bấm Chạy tiếp "
+            f"{html.escape(step_text(flow[step]))}. Chọn bước rồi bấm Chạy tiếp "
             "(tài khoản này chạy tiếp từ bước đó, rồi tới các tài khoản sau).")
         self.resume_box.show()
 
@@ -1100,11 +1134,17 @@ class MainWindow(QMainWindow):
 
     def _start_worker(self, names, offset=0, start_at=0):
         """Chạy `names` (tên đầu ứng với dòng `offset` của bảng, bắt đầu từ bước `start_at`)."""
-        if not self.bonevn_key.text().strip():
+        flow = self._current_flow()
+        if cookie_step(flow) is not None and not self.bonevn_key.text().strip():
             self.log("Cần nhập BoneVN API key trước khi bắt đầu.")
             return
         self._hide_resume()
         core.STAY_IN_FRONT = self.keep_front.isChecked()
+        core.ROBLOX_VARIANT = "player" if flow is core.V2_FLOW else "store"
+        if flow is core.V2_FLOW:
+            self.log("Kịch bản v2: chạy trên Roblox Player"
+                     + (f" ({core.find_roblox_player_exe()})." if core.find_roblox_player_exe()
+                        else " — CHƯA tìm thấy RobloxPlayerBeta.exe!"))
         self._paused_base = core.CONTROL.paused_total
         self.started_at = time.time()
         self.clock.start()
@@ -1122,7 +1162,7 @@ class MainWindow(QMainWindow):
         self.worker = RunWorker(names, self.password.text(), self.timeout.value(),
                                 self.delay.value(), self.stop_on_error.isChecked(),
                                 self.auto_retry.value(), offset=offset, start_at=start_at,
-                                make_name=make_name)
+                                make_name=make_name, flow=flow)
         self.worker.log.connect(self.log)
         self.worker.account_added.connect(self.on_account_added)
         self.worker.step.connect(self.on_step)

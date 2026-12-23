@@ -155,6 +155,14 @@ DEFAULT_FLOW = [
     ("wait", "Create Account", "90"),
 ]
 
+# Kịch bản v2: chạy trên bản Roblox Player (cài từ web, ...\Roblox\Versions\RobloxPlayerBeta.exe)
+# thay vì bản Microsoft Store. Hiện mới tới bước chờ tài khoản tạo xong; các bước sau bổ sung dần.
+V2_FLOW = DEFAULT_FLOW[:8]
+
+# Bản Roblox đang làm việc: "store" (Microsoft Store / GDK) hoặc "player" (Roblox Player từ web).
+# Quyết định bản nào được mở, tìm cửa sổ và tắt.
+ROBLOX_VARIANT = "store"
+
 ROBLOX_PROCESSES = {"robloxplayerbeta.exe", "windows10universal.exe", "roblox.exe"}
 
 PW_CLIENTONLY = 0x1
@@ -244,9 +252,15 @@ def _process_name(pid):
     return _process_path(pid).rsplit("\\", 1)[-1]
 
 
+def _is_player_path(path):
+    """File chạy thuộc bản Roblox Player cài từ web (...\\Roblox\\Versions\\...)."""
+    return "\\roblox\\versions\\" in path
+
+
 def _roblox_pids():
     """Mọi tiến trình của Roblox: các file chạy trong thư mục cài app Roblox (RobloxPlayerBeta,
-    RobloxCrashHandler, gamelaunchhelper...)."""
+    RobloxCrashHandler, gamelaunchhelper...). ROBLOX_VARIANT == "player": chỉ lấy bản Player
+    (để không tắt nhầm bản Microsoft Store đang mở)."""
     psapi = ctypes.WinDLL("psapi")
     arr = (wintypes.DWORD * 4096)()
     needed = wintypes.DWORD()
@@ -261,7 +275,10 @@ def _roblox_pids():
         # ROBLOXCorporation.*); bản tải từ web
         # nằm trong ...\Roblox\Versions\. (Không lấy theo chữ "roblox" chung chung để khỏi
         # tắt nhầm python của chính tool này nếu nó nằm trong thư mục tên Roblox.)
-        if ("\\windowsapps\\robloxcorporation." in path or "\\roblox\\versions\\" in path
+        if ROBLOX_VARIANT == "player":
+            if _is_player_path(path):
+                pids.append(pid)
+        elif ("\\windowsapps\\robloxcorporation." in path or "\\roblox\\versions\\" in path
                 or "\\xboxgames\\roblox\\" in path
                 or path.endswith("\\robloxplayerbeta.exe")):
             pids.append(pid)
@@ -285,8 +302,11 @@ def find_roblox_window():
             return True
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        name = _process_name(pid.value)
+        path = _process_path(pid.value)
+        name = path.rsplit("\\", 1)[-1]
         title = _window_title(hwnd)
+        if ROBLOX_VARIANT == "player" and not _is_player_path(path):
+            return True  # v2: bỏ qua cửa sổ của bản Microsoft Store
         if name in ROBLOX_PROCESSES or title == "Roblox":
             r = wintypes.RECT()
             user32.GetClientRect(hwnd, ctypes.byref(r))
@@ -796,9 +816,34 @@ def find_roblox_aumid():
         return None
 
 
+def find_roblox_player_exe():
+    """RobloxPlayerBeta.exe mới nhất của bản Roblox Player cài từ web, hoặc None."""
+    root = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Roblox", "Versions")
+    found = []
+    try:
+        for d in os.listdir(root):
+            exe = os.path.join(root, d, "RobloxPlayerBeta.exe")
+            if os.path.isfile(exe):
+                found.append((os.path.getmtime(exe), exe))
+    except OSError:
+        return None
+    return max(found)[1] if found else None
+
+
 def launch_roblox(log=print):
-    """Mở app Roblox đã cài (giống bấm Roblox trong menu Start)."""
+    """Mở app Roblox đã cài (giống bấm Roblox trong menu Start). ROBLOX_VARIANT == "player":
+    mở bản Roblox Player cài từ web."""
     import subprocess
+
+    if ROBLOX_VARIANT == "player":
+        exe = find_roblox_player_exe()
+        if not exe:
+            log("Không tìm thấy Roblox Player (...\\AppData\\Local\\Roblox\\Versions\\"
+                "RobloxPlayerBeta.exe). Hãy cài Roblox Player từ roblox.com.")
+            return
+        log(f"Không thấy cửa sổ Roblox Player: đang mở {exe}...")
+        subprocess.Popen([exe], cwd=os.path.dirname(exe))
+        return
 
     global _roblox_aumid
     _roblox_aumid = _roblox_aumid or find_roblox_aumid() or DEFAULT_ROBLOX_AUMID
@@ -2394,7 +2439,9 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             if pending and not dry_run:
                 # Lỗi tên có thể hiện trễ (sau khi đã bấm Create Account): canh luôn ở đây.
                 texts += USERNAME_ERRORS
-            watch = texts + (HUMAN_CHECK if any(k in texts for k in ("Unchecked", "For you", "Home")) else [])
+            # Xét bảng xác minh TRƯỚC chữ màn hình Home: bảng hiện đè lên app mà chữ phía sau
+            # (Home, For you...) vẫn đọc được thì không được coi là đã tạo xong.
+            watch = (HUMAN_CHECK if any(k in texts for k in ("Unchecked", "For you", "Home")) else []) + texts
             found = dry_run or wait_for_any(watch, wait, log, state)
             verify_rounds = 0
             while found in HUMAN_CHECK and verify_rounds < 8:

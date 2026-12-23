@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 # chứa tên + mật khẩu tài khoản đã tạo
 accounts_created.txt
+accounts_created_v2.txt
 # ảnh chụp lúc không tìm thấy chữ
 debug/
 # bản đóng gói exe

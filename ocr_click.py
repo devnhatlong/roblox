@@ -156,8 +156,15 @@ DEFAULT_FLOW = [
 ]
 
 # Kịch bản v2: chạy trên bản Roblox Player (cài từ web, ...\Roblox\Versions\RobloxPlayerBeta.exe)
-# thay vì bản Microsoft Store. Hiện mới tới bước chờ tài khoản tạo xong; các bước sau bổ sung dần.
-V2_FLOW = DEFAULT_FLOW[:8]
+# thay vì bản Microsoft Store. Tạo tài khoản như kịch bản gốc, rồi đăng xuất ngay trong app
+# (không tắt Roblox, không lấy cookie) và chờ màn hình Create Account cho tài khoản kế tiếp.
+V2_FLOW = DEFAULT_FLOW[:8] + [
+    ("click_menu",),                                 # nút menu 3 gạch (chấm xanh) góc trên-trái
+    ("scroll", "Friends", "=Sign out", "down", "3"),  # lăn bảng menu xuống tới "Sign out"
+    ("click", "=Sign out"),
+    ("click", "Log out anyway"),                     # popup "Don't Get Locked Out!"
+    ("wait", "Create Account", "90"),
+]
 
 # Bản Roblox đang làm việc: "store" (Microsoft Store / GDK) hoặc "player" (Roblox Player từ web).
 # Quyết định bản nào được mở, tìm cửa sổ và tắt.
@@ -538,6 +545,124 @@ def find_rightmost_icon(img, box, dark=170, margin=20, gap=4):
         cx -= 1
     ys = [yy for xx in range(left, right + 1) for yy in range(y0, y1) if px[xx, yy] < dark]
     return (left + right) // 2, (min(ys) + max(ys)) // 2
+
+
+def find_menu_button(img, lines, dark=120):
+    """Tìm nút menu 3 gạch (có chấm xanh) trên thanh bên trái màn hình Home của app Roblox.
+    Nút không có chữ nên lấy mốc là nhãn "Home" ở thanh bên trái: dò điểm tối từ nhãn đi lên
+    theo đúng cột đó: cụm thứ nhất là icon ngôi nhà, cụm thứ hai là nút 3 gạch.
+    Trả về (tâm (x, y), có_chấm_xanh) theo tọa độ ảnh, hoặc (None, False)."""
+    W, H = img.size
+    # Nhãn "Home" của thanh bên (nằm sát mép trái), không phải chữ Home ở chỗ khác.
+    boxes = sorted((b for t, b in lines if _norm(t) == "home" and b[0] < W * 0.2),
+                   key=lambda b: b[0])
+    if not boxes:
+        return None, False
+    x, y, w, h = boxes[0]
+    rgb = img.convert("RGB")
+    px = rgb.convert("L").load()
+    cx = int(x + w / 2)
+    half = max(int(w), 12)  # cột dò rộng bằng chữ "Home" (icon rộng cỡ đó)
+    x0, x1 = max(cx - half, 0), min(cx + half, W - 1)
+
+    def row_dark(yy):
+        return any(px[xx, yy] < dark for xx in range(x0, x1 + 1))
+
+    # Gom các hàng tối thành cụm, đi từ trên nhãn lên trên; khe hở nhỏ (giữa 3 gạch) không
+    # tách cụm.
+    gap_max = max(int(h * 0.8), 4)
+    clusters, cur, blank = [], None, 0
+    for yy in range(int(y) - 2, -1, -1):
+        if row_dark(yy):
+            cur = [yy, yy] if cur is None else [yy, cur[1]]
+            blank = 0
+        elif cur is not None:
+            blank += 1
+            if blank > gap_max:
+                clusters.append(cur)
+                cur, blank = None, 0
+                if len(clusters) >= 2:
+                    break
+    if cur is not None and len(clusters) < 2:
+        clusters.append(cur)
+    if len(clusters) < 2:
+        return None, False
+    top, bottom = clusters[1]
+    xs = [xx for yy in range(top, bottom + 1) for xx in range(x0, x1 + 1) if px[xx, yy] < dark]
+    mx, my = (min(xs) + max(xs)) // 2, (top + bottom) // 2
+    # Chấm xanh: điểm ảnh xanh dương quanh góc trên-phải của nút.
+    cp = rgb.load()
+    size = bottom - top + 1
+    blue = any(b > 180 and r < 120 and b - g > 40
+               for yy in range(max(top - size, 0), min(my + 1, H))
+               for xx in range(mx, min(max(xs) + size, W))
+               for r, g, b in [cp[xx, yy]])
+    return (mx, my), blue
+
+
+MENU_OPENED = ["Buy Robux", "Friends", "Communities", "Inventory"]  # chữ trong bảng menu
+# Nút tắt của các popup quảng cáo hiện đè lên màn hình Home (vd "Spawn effects are here").
+HOME_POPUP_BUTTONS = ["=Dismiss", "=Not now", "=Maybe later", "=No thanks"]
+HOME_POPUP_WAIT = 4  # chờ popup hiện ra (nó hay hiện trễ vài giây sau khi vào Home)
+
+
+def _dismiss_home_popup(lines, log, state):
+    """Đang có popup quảng cáo đè lên Home thì bấm nút tắt của nó. Trả về True nếu đã bấm."""
+    for t in HOME_POPUP_BUTTONS:
+        if find_text(lines, t):
+            log(f"Có popup đè lên màn hình Home: bấm '{t.lstrip('=')}' để tắt.")
+            ocr_find_and_click(t, 5, "foreground", log, False, state, retries=2)
+            _sleep(0.8)
+            return True
+    return False
+
+
+def click_menu_button(timeout=30, log=print, dry_run=False, state=None, tries=4):
+    """Chờ màn hình Home, tắt popup quảng cáo nếu có, bấm nút menu 3 gạch ở góc trên-trái,
+    rồi chờ bảng menu mở ra (thấy chữ trong MENU_OPENED). Bấm chưa mở thì bấm lại, tối đa
+    `tries` lần (popup không đọc được nút tắt: cú bấm ☰ rơi ra ngoài popup cũng làm nó tắt)."""
+    state = state if state is not None else {}
+    deadline = _now() + timeout
+    attempt = dismissed = 0
+    if not dry_run:
+        wait_for_any(HOME_POPUP_BUTTONS, HOME_POPUP_WAIT, lambda *_: None, state)
+    while _now() < deadline and attempt < tries:
+        CONTROL.check()
+        # Xét popup trước: nó làm tối nền nên chữ "Home" phía sau có thể không đọc được.
+        hwnd, img, lines = _target_window(state), None, []
+        if hwnd and not dry_run:
+            try:
+                img = capture_window(hwnd)
+                lines = read_lines(img)
+            except RuntimeError:
+                img = None
+        if img is not None and dismissed < 5 and _dismiss_home_popup(lines, log, state):
+            dismissed += 1
+            continue  # chụp lại màn hình sau khi tắt popup
+        if img is None or not find_text(lines, "=Home"):
+            hwnd, img, _ = wait_for_text("=Home", max(deadline - _now(), 1), log, state)
+            if img is None:
+                return False
+            lines = read_lines(img)
+        pos, blue = find_menu_button(img, lines)
+        if not pos:
+            log("Thấy màn hình Home nhưng chưa dò được nút menu 3 gạch, thử lại...")
+            save_debug(img, "menu-button", log)
+            _sleep(1)
+            attempt += 1
+            continue
+        if dry_run:
+            return True
+        attempt += 1
+        log(f"Bấm nút menu 3 gạch tại ({pos[0]}, {pos[1]})"
+            + (" (có chấm xanh)" if blue else "") + f" - lần {attempt}.")
+        click_foreground(hwnd, *pos)
+        if wait_for_any(MENU_OPENED, 5, lambda *_: None, state):
+            log("Bảng menu đã mở.")
+            return True
+        log("Bấm rồi nhưng chưa thấy bảng menu mở.")
+    log("Không mở được bảng menu.")
+    return False
 
 
 def find_close_button(img, box, bright=200, dark=120):
@@ -2538,6 +2663,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 _sleep(0.5)
             log("Quay lại cửa sổ Roblox.")
             ok = bool(hwnd) or dry_run
+        elif step[0] == "click_menu":
+            ok = click_menu_button(timeout, log, dry_run, state)
         elif step[0] == "click_once":
             # Bấm 1 lần rồi đi tiếp, không bấm lại kể cả khi màn hình chưa đổi ngay.
             _, _, pos = wait_for_text(step[1], timeout, log, state)

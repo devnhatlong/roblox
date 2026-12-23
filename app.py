@@ -38,6 +38,11 @@ import config as bonevn_config
 APP_DIR = core.BASE_DIR  # cạnh file .py, hoặc cạnh file .exe khi chạy bản đóng gói
 USED_PATH = core._used_path(core.DEFAULT_NAMES)
 CREATED_PATH = os.path.join(APP_DIR, "accounts_created.txt")
+CREATED_PATH_V2 = os.path.join(APP_DIR, "accounts_created_v2.txt")  # tài khoản tạo bằng kịch bản v2
+
+
+def created_path(flow):
+    return CREATED_PATH_V2 if flow is core.V2_FLOW else CREATED_PATH
 TAKEN_PATH = core._taken_path(core.DEFAULT_NAMES)  # names_taken.txt: tên đã tồn tại
 
 def create_step(flow):
@@ -61,7 +66,8 @@ STEP_NAMES = {
     "click_rightmost": "Bấm biểu tượng", "roblox": "Về Roblox", "click_back": "Bấm xác nhận",
     "close_roblox": "Tắt Roblox", "wait": "Chờ", "close_tab": "Đóng web",
     "click_once": "Bấm 1 lần", "wait_gone": "Chờ tắt",
-    "click_if": "Bấm nếu có", "dismiss_cookie": "Tắt thanh cookie",
+    "click_if": "Bấm nếu có", "click_menu": "Bấm menu ☰",
+"dismiss_cookie": "Tắt thanh cookie",
     "get_cookie_logout": "Lấy cookie, Bypass FR và đăng xuất phiên khác",
 }
 
@@ -192,8 +198,9 @@ class RunWorker(QThread):
         if not self._created:
             self._created = True
             append_line(USED_PATH, self._name)
-            append_line(CREATED_PATH, f"{self._name}:{self.password}")
-            self.log.emit(f"✔ Đã tạo tài khoản {self._name}")
+            path = created_path(self.flow)
+            append_line(path, f"{self._name}:{self.password}")
+            self.log.emit(f"✔ Đã tạo tài khoản {self._name} (lưu vào {os.path.basename(path)})")
 
     def _on_step(self, i, n, step):
         if i > self.create_step:
@@ -774,7 +781,9 @@ class MainWindow(QMainWindow):
         open_btn = QPushButton(qta.icon("fa6s.file-lines", color=C["muted"]),
                                " Tài khoản đã tạo")
         open_btn.setObjectName("flat")
-        open_btn.setToolTip(f"Mở {os.path.basename(CREATED_PATH)} (mỗi dòng: tên:mật khẩu)")
+        open_btn.setToolTip(f"Mở {os.path.basename(CREATED_PATH)}, hoặc "
+                            f"{os.path.basename(CREATED_PATH_V2)} khi tích Kịch bản v2 "
+                            "(mỗi dòng: tên:mật khẩu)")
         open_btn.clicked.connect(self._open_created)
         tools = QHBoxLayout()
         tools.addStretch()
@@ -976,11 +985,12 @@ class MainWindow(QMainWindow):
         self.table.setItem(local, 2, item)
 
     def _open_created(self):
-        """Mở file accounts_created.txt bằng trình soạn thảo mặc định (vd Notepad)."""
-        if not os.path.exists(CREATED_PATH):
-            self.log("Chưa có tài khoản nào được tạo.")
+        """Mở file tài khoản đã tạo của kịch bản đang chọn bằng trình soạn thảo mặc định."""
+        path = created_path(self._current_flow())
+        if not os.path.exists(path):
+            self.log(f"Chưa có tài khoản nào được tạo ({os.path.basename(path)}).")
             return
-        os.startfile(CREATED_PATH)
+        os.startfile(path)
 
     def _save_bonevn_key(self):
         bonevn_config.set_api_key(self.bonevn_key.text().strip())

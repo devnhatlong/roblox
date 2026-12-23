@@ -600,36 +600,84 @@ def find_menu_button(img, lines, dark=120):
     return (mx, my), blue
 
 
-MENU_OPENED = ["Buy Robux", "Friends", "Communities", "Inventory"]  # chữ trong bảng menu
+# Chữ chỉ có trong bảng menu (khớp đúng cả dòng). KHÔNG dùng "Friends": màn hình Home cũng có
+# mục "Friends" và nút "Add Friends" -> báo nhầm là menu đã mở trong khi popup vẫn còn.
+MENU_OPENED = ["Buy Robux", "=Communities", "=Inventory", "=Trades", "=Sign out",
+               "=Switch accounts"]
 # Nút tắt của các popup quảng cáo hiện đè lên màn hình Home (vd "Spawn effects are here").
 HOME_POPUP_BUTTONS = ["=Dismiss", "=Not now", "=Maybe later", "=No thanks"]
 HOME_POPUP_WAIT = 4  # chờ popup hiện ra (nó hay hiện trễ vài giây sau khi vào Home)
 # Tiêu đề các popup KHÔNG có nút tắt bằng chữ (chỉ có dấu X và nút "Continue"): tắt bằng dấu X,
 # KHÔNG bấm Continue (vd "Free item with an age check" -> Continue là sang xác minh tuổi).
+# Popup lạ (tiêu đề không có ở đây) mà có nút "Continue" cũng được nhận ra (lấy nút đó làm mốc).
 HOME_POPUP_TITLES = ["Free item with an age check", "Spawn effects are here"]
 
 
 def _find_popup_x(img, lines, title_box):
-    """Dấu X của popup có tiêu đề `title_box` (x, y, w, h): OCR thường đọc dấu X thành chữ
-    "x"; lấy chữ "x" nằm phía trên và bên phải tiêu đề, không sát mép trên (nút X tắt cửa sổ
-    trên thanh tiêu đề). Không có thì dò bằng điểm ảnh (find_close_button)."""
+    """Dấu X của popup có tiêu đề (hoặc nút "Continue") `title_box` (x, y, w, h): OCR thường
+    đọc dấu X thành chữ "x"; lấy chữ "x" nằm phía trên mốc, trong khoảng ngang của popup, không
+    sát mép trên. Không có thì dò bằng điểm ảnh (find_close_button)."""
     tx, ty, tw, th = title_box
     cands = []
     for t, (x, y, w, h) in lines:
         if _norm(t) != "x" or w > 30 or h > 30:
             continue
         cx, cy = x + w / 2, y + h / 2
-        if cx > tx + tw * 0.5 and ty - 300 < cy < ty and cy > 30:
+        # Bên phải giữa mốc, không xa quá mép phải mốc (bỏ dấu x của thẻ khác trên Home).
+        if tx + tw * 0.5 < cx < tx + tw + 260 and ty - 320 < cy < ty and cy > 15:
             cands.append((ty - cy, (int(cx), int(cy))))
     if cands:
         return max(cands)[1]  # dấu X ở góc trên của popup: chữ "x" cao nhất trong vùng đó
     return find_close_button(img, title_box)
 
 
+def _has_overlay(img):
+    """Màn hình đang bị phủ lớp tối của popup: dải sát mép trên (chỗ trống của Home, nền trắng
+    ~255) chuyển sang xám (~132). Dùng để phân biệt popup thật với thẻ quảng cáo cùng tiêu đề
+    nằm sẵn trên màn hình Home (thẻ đó có cả chữ "Continue" nhưng không làm tối nền)."""
+    if img is None:
+        return False
+    gray = img.convert("L")
+    px = gray.load()
+    W, H = gray.size
+    y = max(int(H * 0.03), 8)
+    vals = [px[int(W * k), y] for k in (0.5, 0.75, 0.97)]
+    return sum(60 <= v <= 200 for v in vals) >= 2
+
+
+def _popup_anchor(lines, img=None):
+    """Mốc của popup đang đè lên Home: (tên, khung chữ) của tiêu đề đã biết, hoặc của nút
+    "Continue" (popup lạ). Không có lớp phủ tối (chỉ là thẻ trên Home) hoặc không có popup
+    thì None. `img` None: bỏ qua kiểm tra lớp phủ."""
+    if img is not None and not _has_overlay(img):
+        return None
+    for title in HOME_POPUP_TITLES:
+        box = find_text_box(lines, title)
+        if box:
+            return title, box
+    box = find_text_box(lines, "=Continue")
+    if box:
+        return "Continue", box
+    return None
+
+
+def _click_outside_popup(hwnd, img, log):
+    """Bấm ra ngoài popup: dải trống sát mép trên, giữa cửa sổ (popup nằm giữa, không phủ tới
+    đó; trên Home chỗ đó cũng không có nút nào)."""
+    x, y = img.width // 2, max(int(img.height * 0.03), 8)
+    log(f"Bấm ra ngoài popup tại ({x}, {y}) để tắt.")
+    move_mouse_to(hwnd, x, y)
+    _sleep(0.3)
+    click_foreground(hwnd, x, y)
+
+
 def _dismiss_home_popup(img, lines, log, state):
-    """Đang có popup quảng cáo đè lên Home thì tắt nó: bấm nút tắt bằng chữ ("Dismiss"...),
-    không có thì bấm dấu X của popup. Trả về True nếu đã bấm."""
+    """Đang có popup quảng cáo đè lên Home thì tắt nó: bấm nút tắt bằng chữ ("Dismiss"...);
+    không có thì bấm dấu X của popup; bấm X xong popup vẫn còn thì bấm ra ngoài popup.
+    Trả về True nếu đã bấm (người gọi chụp lại màn hình để kiểm tra)."""
     hwnd = _target_window(state)
+    if not hwnd or img is None:
+        return False
     done = False
     for t in HOME_POPUP_BUTTONS:
         if find_text(lines, t):
@@ -637,26 +685,40 @@ def _dismiss_home_popup(img, lines, log, state):
             ocr_find_and_click(t, 5, "foreground", log, False, state, retries=2)
             done = True
             break
-    if not done and hwnd and img is not None:
-        for title in HOME_POPUP_TITLES:
-            box = find_text_box(lines, title)
-            if not box:
-                continue
-            pos = _find_popup_x(img, lines, box)
-            if not pos:
-                log(f"Có popup '{title}' nhưng không dò được dấu X.")
-                save_debug(img, "popup-x", log)
-                continue
-            log(f"Có popup '{title}': bấm dấu X tại ({pos[0]}, {pos[1]}) để tắt.")
+    anchor = None if done else _popup_anchor(lines, img)
+    if anchor:
+        name, _ = anchor
+        # Popup có thể còn đang trượt/hiện dần: chờ đứng yên rồi dò dấu X trên ảnh mới.
+        wait_screen_stable(hwnd, quiet=0.8, timeout=4)
+        try:
+            img = capture_window(hwnd)
+            lines = read_lines(img)
+        except RuntimeError:
+            pass
+        anchor = _popup_anchor(lines, img) or anchor
+        pos = _find_popup_x(img, lines, anchor[1])
+        if pos:
+            log(f"Có popup '{name}': bấm dấu X tại ({pos[0]}, {pos[1]}) để tắt.")
             move_mouse_to(hwnd, *pos)
             _sleep(0.3)
             click_foreground(hwnd, *pos)
-            done = True
-            break
+            wait_screen_stable(hwnd, quiet=0.8, timeout=4)
+            try:
+                after_img = capture_window(hwnd)
+                after = read_lines(after_img)
+            except RuntimeError:
+                after_img, after = None, []
+            if after_img is not None and _popup_anchor(after, after_img):
+                log("Bấm dấu X mà popup vẫn còn.")
+                _click_outside_popup(hwnd, img, log)
+        else:
+            log(f"Có popup '{name}' nhưng không dò được dấu X.")
+            save_debug(img, "popup-x", log)
+            _click_outside_popup(hwnd, img, log)
+        done = True
     if done:
         # Chờ hiệu ứng tắt popup (lớp phủ tối mờ dần) xong: còn lớp phủ thì dò nút ☰ sai.
-        if hwnd:
-            wait_screen_stable(hwnd, quiet=1.0, timeout=6)
+        wait_screen_stable(hwnd, quiet=1.0, timeout=6)
         _sleep(0.5)
     return done
 
@@ -669,7 +731,7 @@ def click_menu_button(timeout=30, log=print, dry_run=False, state=None, tries=4)
     deadline = _now() + timeout
     attempt = dismissed = 0
     if not dry_run:
-        wait_for_any(HOME_POPUP_BUTTONS + HOME_POPUP_TITLES, HOME_POPUP_WAIT,
+        wait_for_any(HOME_POPUP_BUTTONS + HOME_POPUP_TITLES + ["=Continue"], HOME_POPUP_WAIT,
                      lambda *_: None, state)
     while _now() < deadline and attempt < tries:
         CONTROL.check()
@@ -1412,12 +1474,125 @@ def _year_at_selection(lines, x, y):
     return min(candidates)[1] if candidates else None
 
 
+MONTH_NAMES = {"january", "february", "march", "april", "may", "june", "july", "august",
+               "september", "october", "november", "december"}
+
+
+def _birthday_picker(img, lines):
+    """Đọc bánh xe chọn ngày sinh (hộp "Birthday"): hàng đang chọn nằm giữa 2 đường kẻ ngang
+    mờ. Trả về {"band": (y_trên, y_dưới), "cols": {"month": x, "day": x, "year": x}}, hoặc None
+    nếu không thấy hộp chọn ngày sinh / không dò được."""
+    cb = find_text_box(lines, "Confirm Birthday")
+    if not cb:
+        return None
+    months = [b for t, b in lines if t.strip().lower() in MONTH_NAMES]
+    years = [b for t, b in lines if re.fullmatch(r"(?:19|20)\d{2}", t.strip())]
+    if not months or not years:
+        return None
+    mx = sorted(b[0] + b[2] / 2 for b in months)[len(months) // 2]
+    yx = sorted(b[0] + b[2] / 2 for b in years)[len(years) // 2]
+    dx = yx - mx
+    if dx < 100:
+        return None
+    gray = img.convert("L")
+    px = gray.load()
+    W, H = gray.size
+    # Cột dò đường kẻ: ngoài vùng chữ của cột tháng (bên trái) và cột năm (bên phải).
+    xs = [int(mx - 0.3 * dx), int(yx + 0.22 * dx)]
+    if xs[0] < 0 or xs[1] >= W:
+        return None
+    title = find_text_box(lines, "=Birthday")
+    y_from = int(title[1] + title[3] + 20) if title else int(cb[1] - 280)
+    rows = []
+    for y in range(max(y_from, 3), min(int(cb[1]) - 5, H - 3)):
+        if all(abs(px[x, y] - px[x, y - 3]) >= 12 and abs(px[x, y] - px[x, y + 3]) >= 12
+               for x in xs):
+            if not rows or y - rows[-1][1] > 2:
+                rows.append([y, y])
+            else:
+                rows[-1][1] = y
+    if len(rows) < 2:
+        return None
+    top, bottom = rows[0][1], rows[1][0]
+    if bottom - top < 20:
+        return None
+    return {"band": (top, bottom),
+            "cols": {"month": int(mx), "day": int((mx + yx) / 2), "year": int(yx)}}
+
+
+def _birthday_col_has_value(img, picker, col):
+    """Cột `col` ở hàng đang chọn đã có giá trị (chữ/số cao) hay còn trống ("----": nét
+    gạch mảnh 1-2 điểm ảnh, hoặc không có gì)."""
+    gray = img.convert("L")
+    px = gray.load()
+    top, bottom = picker["band"]
+    x0 = picker["cols"][col]
+    bg = px[x0 - 60 if col != "month" else x0 + 60, (top + bottom) // 2]
+    ys = [y for y in range(top + 3, bottom - 2)
+          if any(abs(px[x, y] - bg) > 50 for x in range(max(x0 - 45, 0), min(x0 + 45, gray.width)))]
+    return bool(ys) and max(ys) - min(ys) + 1 >= 6
+
+
+BIRTHDAY_COL_NAMES = {"month": "tháng", "day": "ngày", "year": "năm"}
+
+
+def fill_empty_birthday(timeout=30, log=print, state=None, max_notches=6):
+    """Hộp chọn ngày sinh có lúc mở ra với cả 3 cột trống ("----  --  ----"), phải tự lăn
+    từng cột. Gặp trường hợp đó: để chuột vào từng cột trống, lăn xuống từng nấc tới khi hàng
+    đang chọn có giá trị (lăn xuống không được thì lăn lên). Trả về vị trí (x, y) của năm ở
+    hàng đang chọn để bước chọn năm dùng thay cho chữ mốc, hoặc None nếu không phải trường hợp
+    cột trống (chạy như cũ)."""
+    state = state if state is not None else {}
+    hwnd, img, pos = wait_for_text("Confirm Birthday", timeout, log, state)
+    if not pos:
+        return None
+    picker = _birthday_picker(img, read_lines(img))
+    if not picker:
+        return None
+    empty = [c for c in ("month", "day", "year") if not _birthday_col_has_value(img, picker, c)]
+    if not empty:
+        return None
+    top, bottom = picker["band"]
+    y_sel = (top + bottom) // 2
+    log("Hộp ngày sinh đang trống cột: "
+        + ", ".join(BIRTHDAY_COL_NAMES[c] for c in empty) + ". Lăn từng cột để chọn.")
+    for col in empty:
+        x = picker["cols"][col]
+        name = BIRTHDAY_COL_NAMES[col]
+        move_mouse_to(hwnd, x, y_sel)
+        _sleep(0.3)
+        done = False
+        for direction, label in ((-1, "xuống"), (1, "lên")):
+            for _ in range(max_notches):
+                CONTROL.check()
+                _send_wheel(direction)
+                _sleep(0.5)
+                if _birthday_col_has_value(capture_window(hwnd), picker, col):
+                    done = True
+                    break
+            if done:
+                log(f"Cột {name}: đã có giá trị (lăn {label}).")
+                break
+        if not done:
+            log(f"Cột {name}: lăn cả hai chiều mà vẫn trống.")
+            save_debug(capture_window(hwnd), f"birthday-{col}", log)
+            return False
+    return picker["cols"]["year"], y_sel
+
+
 def ocr_select_birth_year(anchor, target, timeout=30, log=print, dry_run=False,
-                          state=None, max_scrolls=60):
-    """Chọn chính xác năm ở hàng giữa; thử một nấc để biết chiều cuộn thực tế."""
+                          state=None, max_scrolls=60, at=None):
+    """Chọn chính xác năm ở hàng giữa; thử một nấc để biết chiều cuộn thực tế.
+    `at`: vị trí (x, y) của năm ở hàng đang chọn (dùng thay cho chữ mốc `anchor`)."""
     if state is None:
         state = {}
-    hwnd, img, pos = wait_for_text(anchor, timeout, log, state)
+    if at:
+        hwnd = _target_window(state)
+        if not hwnd:
+            return False
+        img, pos = capture_window(hwnd), at
+    else:
+        hwnd, img, pos = wait_for_text(anchor, timeout, log, state)
     if not pos:
         return False
     if dry_run:
@@ -2553,7 +2728,14 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             on_step(i, len(steps), step)
         log(f"--- Bước {i + 1}/{len(steps)}: {step[0]} {' -> '.join(step[1:])}")
         if step[0] == "year":
-            ok = ocr_select_birth_year(step[1], step[2], timeout, log, dry_run, state)
+            # Hộp ngày sinh mở ra với cột trống ("----"): lăn chọn từng cột trước, rồi chọn
+            # năm tại hàng đang chọn (không có chữ mốc năm như thường lệ).
+            at = None if dry_run else fill_empty_birthday(timeout, log, state)
+            if at is False:
+                ok = False
+            else:
+                ok = ocr_select_birth_year(step[1], step[2], timeout, log, dry_run, state,
+                                           at=at)
         elif step[0] == "scroll":
             # ("scroll", từ, đến, "up"/"down"[, số nấc mỗi lượt])
             down = len(step) > 3 and step[3] == "down"

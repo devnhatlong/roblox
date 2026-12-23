@@ -604,21 +604,61 @@ MENU_OPENED = ["Buy Robux", "Friends", "Communities", "Inventory"]  # chữ tron
 # Nút tắt của các popup quảng cáo hiện đè lên màn hình Home (vd "Spawn effects are here").
 HOME_POPUP_BUTTONS = ["=Dismiss", "=Not now", "=Maybe later", "=No thanks"]
 HOME_POPUP_WAIT = 4  # chờ popup hiện ra (nó hay hiện trễ vài giây sau khi vào Home)
+# Tiêu đề các popup KHÔNG có nút tắt bằng chữ (chỉ có dấu X và nút "Continue"): tắt bằng dấu X,
+# KHÔNG bấm Continue (vd "Free item with an age check" -> Continue là sang xác minh tuổi).
+HOME_POPUP_TITLES = ["Free item with an age check", "Spawn effects are here"]
 
 
-def _dismiss_home_popup(lines, log, state):
-    """Đang có popup quảng cáo đè lên Home thì bấm nút tắt của nó. Trả về True nếu đã bấm."""
+def _find_popup_x(img, lines, title_box):
+    """Dấu X của popup có tiêu đề `title_box` (x, y, w, h): OCR thường đọc dấu X thành chữ
+    "x"; lấy chữ "x" nằm phía trên và bên phải tiêu đề, không sát mép trên (nút X tắt cửa sổ
+    trên thanh tiêu đề). Không có thì dò bằng điểm ảnh (find_close_button)."""
+    tx, ty, tw, th = title_box
+    cands = []
+    for t, (x, y, w, h) in lines:
+        if _norm(t) != "x" or w > 30 or h > 30:
+            continue
+        cx, cy = x + w / 2, y + h / 2
+        if cx > tx + tw * 0.5 and ty - 300 < cy < ty and cy > 30:
+            cands.append((ty - cy, (int(cx), int(cy))))
+    if cands:
+        return max(cands)[1]  # dấu X ở góc trên của popup: chữ "x" cao nhất trong vùng đó
+    return find_close_button(img, title_box)
+
+
+def _dismiss_home_popup(img, lines, log, state):
+    """Đang có popup quảng cáo đè lên Home thì tắt nó: bấm nút tắt bằng chữ ("Dismiss"...),
+    không có thì bấm dấu X của popup. Trả về True nếu đã bấm."""
+    hwnd = _target_window(state)
+    done = False
     for t in HOME_POPUP_BUTTONS:
         if find_text(lines, t):
             log(f"Có popup đè lên màn hình Home: bấm '{t.lstrip('=')}' để tắt.")
             ocr_find_and_click(t, 5, "foreground", log, False, state, retries=2)
-            # Chờ hiệu ứng tắt popup (lớp phủ tối mờ dần) xong: còn lớp phủ thì dò nút ☰ sai.
-            hwnd = _target_window(state)
-            if hwnd:
-                wait_screen_stable(hwnd, quiet=1.0, timeout=6)
-            _sleep(0.5)
-            return True
-    return False
+            done = True
+            break
+    if not done and hwnd and img is not None:
+        for title in HOME_POPUP_TITLES:
+            box = find_text_box(lines, title)
+            if not box:
+                continue
+            pos = _find_popup_x(img, lines, box)
+            if not pos:
+                log(f"Có popup '{title}' nhưng không dò được dấu X.")
+                save_debug(img, "popup-x", log)
+                continue
+            log(f"Có popup '{title}': bấm dấu X tại ({pos[0]}, {pos[1]}) để tắt.")
+            move_mouse_to(hwnd, *pos)
+            _sleep(0.3)
+            click_foreground(hwnd, *pos)
+            done = True
+            break
+    if done:
+        # Chờ hiệu ứng tắt popup (lớp phủ tối mờ dần) xong: còn lớp phủ thì dò nút ☰ sai.
+        if hwnd:
+            wait_screen_stable(hwnd, quiet=1.0, timeout=6)
+        _sleep(0.5)
+    return done
 
 
 def click_menu_button(timeout=30, log=print, dry_run=False, state=None, tries=4):
@@ -629,7 +669,8 @@ def click_menu_button(timeout=30, log=print, dry_run=False, state=None, tries=4)
     deadline = _now() + timeout
     attempt = dismissed = 0
     if not dry_run:
-        wait_for_any(HOME_POPUP_BUTTONS, HOME_POPUP_WAIT, lambda *_: None, state)
+        wait_for_any(HOME_POPUP_BUTTONS + HOME_POPUP_TITLES, HOME_POPUP_WAIT,
+                     lambda *_: None, state)
     while _now() < deadline and attempt < tries:
         CONTROL.check()
         # Xét popup trước: nó làm tối nền nên chữ "Home" phía sau có thể không đọc được.
@@ -640,7 +681,7 @@ def click_menu_button(timeout=30, log=print, dry_run=False, state=None, tries=4)
                 lines = read_lines(img)
             except RuntimeError:
                 img = None
-        if img is not None and dismissed < 5 and _dismiss_home_popup(lines, log, state):
+        if img is not None and dismissed < 5 and _dismiss_home_popup(img, lines, log, state):
             dismissed += 1
             continue  # chụp lại màn hình sau khi tắt popup
         if img is None or not find_text(lines, "=Home"):

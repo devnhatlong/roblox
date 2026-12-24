@@ -15,4 +15,8 @@ settings.ini
 
 accounts_cookies.txt
 accounts_bypass_cookies.txt
+# mọi file danh sách tài khoản / tên đã dùng
+accounts*.txt
+names_used.txt
+names_taken.txt
 bin/

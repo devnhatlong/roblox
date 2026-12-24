@@ -1,7 +1,8 @@
 """
 Giao diện tạo tài khoản Roblox tự động (dùng ocr_click.py).
 
-- Tên tài khoản: tăng dần (tiền tố + số) hoặc đọc từ file (mỗi dòng một tên).
+- Tên tài khoản: tăng dần (tiền tố + số), ngẫu nhiên (tiền tố + ký tự ngẫu nhiên)
+  hoặc đọc từ file (mỗi dòng một tên).
 - Mật khẩu mặc định cho mọi tài khoản.
 - Log từng bước, bảng kết quả từng tài khoản.
 - Phím tắt toàn cục (bấm được cả khi Roblox đang ở trước):
@@ -127,6 +128,44 @@ def suggest_start(prefix):
 
 def gen_names(prefix, start, count, digits):
     return [f"{prefix}{str(start + i).zfill(digits)}" for i in range(count)]
+
+
+NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"  # ký tự cho phần ngẫu nhiên của tên
+NAME_MIN, NAME_MAX = 3, 20                           # Roblox: tên dài 3-20 ký tự
+
+
+def random_name_maker(prefix, lo, hi, taken=()):
+    """Hàm sinh tên ngẫu nhiên: tiền tố + từ `lo` đến `hi` ký tự (chữ thường/số) ngẫu nhiên,
+    không trùng tên đã dùng/đã tồn tại, tên trong `taken` hay tên đã sinh trước đó.
+    `make(used)`: truyền sẵn tập tên đã dùng để khỏi đọc lại file (khi sinh cả loạt).
+    Hết tên còn trống (phần ngẫu nhiên quá ngắn) thì báo RuntimeError."""
+    import secrets
+    seen = {n.lower() for n in taken}
+    lo, hi = min(lo, hi), max(lo, hi)
+
+    def make(used=None):
+        if used is None:
+            used = used_names()  # đọc lại: file được ghi thêm trong lúc chạy
+        for _ in range(2000):
+            length = lo + secrets.randbelow(hi - lo + 1)
+            name = prefix + "".join(secrets.choice(NAME_CHARS) for _ in range(length))
+            low = name.lower()
+            if low not in used and low not in seen:
+                seen.add(low)
+                return name
+        raise RuntimeError("Hết tên ngẫu nhiên còn trống: hãy tăng số ký tự ngẫu nhiên.")
+    return make
+
+
+def gen_random_names(prefix, count, lo, hi):
+    make, used = random_name_maker(prefix, lo, hi), used_names()
+    names = []
+    for _ in range(count):
+        try:
+            names.append(make(used))
+        except RuntimeError:
+            break
+    return names
 
 
 PASSWORD_LENGTH = 12          # độ dài mặc định của mật khẩu ngẫu nhiên (chỉnh được trên giao diện)
@@ -309,9 +348,13 @@ class RunWorker(QThread):
                     self.account_finished.emit(row, "taken")
                     self.log.emit(f"Ghi '{name}' vào {os.path.basename(TAKEN_PATH)} (đã tồn tại).")
                     if self.make_name:
-                        extra = self.make_name()
-                        self.accounts.append(extra)
-                        self.account_added.emit(extra)
+                        try:
+                            extra = self.make_name()
+                        except RuntimeError as e:
+                            self.log.emit(f"Lỗi: {e}")
+                        else:
+                            self.accounts.append(extra)
+                            self.account_added.emit(extra)
                     if k + 1 < len(self.accounts):
                         self.log.emit(f"→ Đổi sang tên kế tiếp: {self.accounts[k + 1]}")
                         next_start = info["failed_step"]
@@ -593,11 +636,14 @@ class MainWindow(QMainWindow):
         suggest.setObjectName("flat")
         suggest.setToolTip("Lấy số tiếp theo sau số lớn nhất đã dùng (names_used.txt)")
         suggest.clicked.connect(lambda: self.start_no.setValue(suggest_start(self.prefix.text())))
+        self._suggest = suggest
+        self._start_label = field_label("Bắt đầu từ")
+        self._digits_label = field_label("Số chữ số")
         g.addWidget(field_label("Tiền tố"), 0, 0, 1, 3)
         g.addWidget(self.prefix, 1, 0, 1, 3)
-        g.addWidget(field_label("Bắt đầu từ"), 2, 0)
+        g.addWidget(self._start_label, 2, 0)
         g.addWidget(field_label("Số lượng"), 2, 1)
-        g.addWidget(field_label("Số chữ số"), 2, 2)
+        g.addWidget(self._digits_label, 2, 2)
         start_row = QHBoxLayout()
         start_row.setSpacing(2)
         start_row.addWidget(self.start_no)
@@ -605,6 +651,28 @@ class MainWindow(QMainWindow):
         g.addLayout(start_row, 3, 0)
         g.addWidget(self.count, 3, 1)
         g.addWidget(self.digits, 3, 2)
+        self.random_name = QCheckBox("Tên ngẫu nhiên")
+        self.random_name.setToolTip(
+            "Tên = tiền tố + một số ký tự ngẫu nhiên (chữ thường, số), vd lolotica7k2q. "
+            "Bỏ trống tiền tố để cả tên đều ngẫu nhiên. Không trùng tên đã dùng/đã tồn tại.")
+        self.random_name.setChecked(bonevn_config.get("RandomName") == "1")
+        g.setRowMinimumHeight(4, 6)
+        g.addWidget(self.random_name, 5, 0, 1, 3)
+        self.name_min = spin(1, NAME_MAX, int(bonevn_config.get("NameMin") or 6))
+        self.name_max = spin(1, NAME_MAX, int(bonevn_config.get("NameMax") or 10))
+        tip = ("Số ký tự ngẫu nhiên của mỗi tên (không tính tiền tố), chọn ngẫu nhiên trong "
+               f"khoảng này. Cả tên (tiền tố + phần ngẫu nhiên) phải dài {NAME_MIN}-{NAME_MAX} ký tự.")
+        len_row = QHBoxLayout()
+        len_row.setSpacing(8)
+        self._name_opts = [field_label("Độ dài"), self.name_min, field_label("đến"),
+                           self.name_max, field_label("ký tự")]
+        for w in self._name_opts:
+            w.setToolTip(tip)
+            if isinstance(w, QSpinBox):
+                w.setFixedWidth(70)
+            len_row.addWidget(w)
+        len_row.addStretch()
+        g.addLayout(len_row, 6, 0, 1, 3)
         self.mode_stack.addWidget(inc)
         # --- từ file
         filew = QWidget()
@@ -705,10 +773,35 @@ class MainWindow(QMainWindow):
         for w in (self.start_no, self.count, self.digits):
             w.valueChanged.connect(lambda *_: self._refresh_preview())
         self.skip_used.toggled.connect(lambda *_: self._refresh_preview())
+        self.random_name.toggled.connect(self._on_random_name)
+        self.name_min.valueChanged.connect(lambda v: self._on_name_len("NameMin", v))
+        self.name_max.valueChanged.connect(lambda v: self._on_name_len("NameMax", v))
         self.inputs = [seg_box, self.mode_stack, self.password, self.bonevn_key,
                        self.random_pw, self.pw_every, self.pw_len]
         self._on_random_pw(self.random_pw.isChecked(), save=False)
+        self._on_random_name(self.random_name.isChecked(), save=False)
         return frame
+
+    def _on_random_name(self, on, save=True):
+        if save:
+            bonevn_config.set("RandomName", "1" if on else "0")
+            self._refresh_preview()
+        self.prefix.setPlaceholderText("Tiền tố (để trống: cả tên ngẫu nhiên)" if on
+                                       else "Tiền tố, vd moichoigamema")
+        for w in (self._start_label, self.start_no, self._suggest,
+                  self._digits_label, self.digits):
+            w.setEnabled(not on)
+        for w in self._name_opts:
+            w.setVisible(on)
+
+    def _on_name_len(self, key, value):
+        """Lưu độ dài tên ngẫu nhiên; giữ tối thiểu <= tối đa."""
+        bonevn_config.set(key, str(value))
+        if key == "NameMin" and value > self.name_max.value():
+            self.name_max.setValue(value)
+        elif key == "NameMax" and value < self.name_min.value():
+            self.name_min.setValue(value)
+        self._refresh_preview()
 
     def _on_random_pw(self, on, save=True):
         if save:
@@ -987,8 +1080,11 @@ class MainWindow(QMainWindow):
     def _load_accounts(self):
         if self.mode_group.checkedId() == 0:
             prefix = self.prefix.text().strip()
-            if not prefix:
+            if self._random_name_error():
                 return [], 0
+            if self.random_name.isChecked():
+                return gen_random_names(prefix, self.count.value(), self.name_min.value(),
+                                        self.name_max.value()), 0
             return gen_names(prefix, self.start_no.value(), self.count.value(),
                              self.digits.value()), 0
         path = self.file_path.text()
@@ -1004,11 +1100,31 @@ class MainWindow(QMainWindow):
             skipped, names = len(names) - len(kept), kept
         return names, skipped
 
+    def _random_name_error(self):
+        """Lỗi cấu hình tên ở chế độ Tăng dần (None nếu hợp lệ)."""
+        prefix = self.prefix.text().strip()
+        if not self.random_name.isChecked():
+            return None if prefix else "Nhập tiền tố."
+        if not re.fullmatch(r"[A-Za-z0-9_]*", prefix):
+            return "Tiền tố chỉ được gồm chữ, số và dấu _."
+        shortest = len(prefix) + self.name_min.value()
+        longest = len(prefix) + self.name_max.value()
+        if shortest < NAME_MIN or longest > NAME_MAX:
+            return (f"Tên dài {shortest}-{longest} ký tự: Roblox cần {NAME_MIN}-{NAME_MAX} ký tự "
+                    "(tiền tố + phần ngẫu nhiên).")
+        return None
+
     def _refresh_preview(self, fill_table=True):
         names, skipped = self._load_accounts()
+        random_mode = self.mode_group.checkedId() == 0 and self.random_name.isChecked()
         if not names:
             self.preview.setText("Chưa có tài khoản nào." if self.mode_group.checkedId() == 1
-                                 else "Nhập tiền tố.")
+                                 else self._random_name_error() or "Không sinh được tên nào.")
+        elif random_mode:
+            short = (f"  ·  chỉ sinh được {len(names)}/{self.count.value()} tên, "
+                     "hãy tăng số ký tự" if len(names) < self.count.value() else "")
+            self.preview.setText(f"{len(names)} tài khoản ngẫu nhiên, vd:  "
+                                 f"{', '.join(names[:3])}{short}")
         else:
             span = names[0] if len(names) == 1 else f"{names[0]}  →  {names[-1]}"
             extra = f"  ·  bỏ qua {skipped} tên đã dùng" if skipped else ""
@@ -1164,6 +1280,7 @@ class MainWindow(QMainWindow):
         if not running:
             # Bật lại xong: ô mật khẩu / tuỳ chọn mật khẩu ngẫu nhiên theo đúng ô tích.
             self._on_random_pw(self.random_pw.isChecked(), save=False)
+            self._on_random_name(self.random_name.isChecked(), save=False)
         self.btn_start.setEnabled(state == "idle")
         self.btn_pause.setEnabled(state in ("running", "paused"))
         self.btn_pause.setText("  Tiếp tục" if state == "paused" else "  Tạm dừng")
@@ -1219,7 +1336,8 @@ class MainWindow(QMainWindow):
         self._save_prefix()
         names, _ = self._load_accounts()
         if not names:
-            self.log("Không có tài khoản nào để chạy.")
+            error = self._random_name_error() if self.mode_group.checkedId() == 0 else None
+            self.log(f"Lỗi: {error}" if error else "Không có tài khoản nào để chạy.")
             return
         if not self.random_pw.isChecked() and not self.password.text():
             self.log("Hãy nhập mật khẩu (hoặc tích Mật khẩu ngẫu nhiên).")
@@ -1253,7 +1371,11 @@ class MainWindow(QMainWindow):
         self.clock.start()
         self._tick()
         make_name = None
-        if self.mode_group.checkedId() == 0 and self.accounts:
+        if self.mode_group.checkedId() == 0 and self.random_name.isChecked():
+            # Tên ngẫu nhiên: tên đã tồn tại thì sinh thêm một tên ngẫu nhiên khác.
+            make_name = random_name_maker(self.prefix.text().strip(), self.name_min.value(),
+                                          self.name_max.value(), taken=self.accounts)
+        elif self.mode_group.checkedId() == 0 and self.accounts:
             # Tăng dần: tên đã tồn tại thì sinh thêm tên sau số lớn nhất trong bảng.
             prefix, nums = self.prefix.text().strip(), []
             for n in self.accounts:

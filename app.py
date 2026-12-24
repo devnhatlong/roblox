@@ -129,6 +129,23 @@ def gen_names(prefix, start, count, digits):
     return [f"{prefix}{str(start + i).zfill(digits)}" for i in range(count)]
 
 
+PASSWORD_LENGTH = 12          # độ dài mặc định của mật khẩu ngẫu nhiên (chỉnh được trên giao diện)
+PASSWORD_MIN, PASSWORD_MAX = 8, 32  # Roblox cần mật khẩu ít nhất 8 ký tự
+
+
+def gen_password(length=PASSWORD_LENGTH):
+    """Mật khẩu ngẫu nhiên (secrets): chữ thường + chữ hoa + số, có ít nhất 1 ký tự mỗi loại.
+    Không dùng ký tự đặc biệt để gõ vào Roblox không bị lỗi bàn phím."""
+    import secrets
+    import string
+    pools = (string.ascii_lowercase, string.ascii_uppercase, string.digits)
+    alphabet = "".join(pools)
+    while True:
+        pw = "".join(secrets.choice(alphabet) for _ in range(length))
+        if all(any(c in pool for c in pw) for pool in pools):
+            return pw
+
+
 def append_line(path, line):
     with open(path, "a", encoding="utf-8") as f:
         f.write(line + "\n")
@@ -176,15 +193,23 @@ class RunWorker(QThread):
     account_added = Signal(str)            # tên mới thêm vào cuối bảng (thay cho tên đã tồn tại)
     cookie_cost = Signal(int, int)         # dòng, chi phí API mới (VND)
     balance_refresh = Signal()            # tải lại số dư sau khi gọi API
+    password_set = Signal(int, str)        # dòng, mật khẩu dùng cho tài khoản ở dòng đó
     done = Signal(str, int, int)           # kết quả, dòng dừng lại, bước dừng lại (-1: không có)
 
     def __init__(self, accounts, password, timeout, delay, stop_on_error, auto_retry,
-                 offset=0, start_at=0, make_name=None, flow=None):
+                 offset=0, start_at=0, make_name=None, flow=None, random_every=0,
+                 password_length=PASSWORD_LENGTH):
         """`accounts`: các tên cần chạy; tên đầu tiên ứng với dòng `offset` trong bảng và
         chạy từ bước `start_at` (để chạy tiếp sau lỗi). `make_name()`: sinh thêm tên mới khi
-        một tên bị báo đã tồn tại (chế độ tăng dần), để vẫn đủ số tài khoản."""
+        một tên bị báo đã tồn tại (chế độ tăng dần), để vẫn đủ số tài khoản.
+        `random_every` > 0: mật khẩu ngẫu nhiên, cứ tạo xong bấy nhiêu tài khoản thì sinh mật
+        khẩu mới; `password` lúc đó là mật khẩu cho tài khoản đầu tiên (chạy tiếp: mật khẩu đã
+        gõ cho tài khoản đang dở), None thì sinh mới."""
         super().__init__()
         self.accounts, self.password = list(accounts), password
+        self.random_every = random_every
+        self.password_length = password_length
+        self._pw_created = 0  # số tài khoản đã tạo xong với mật khẩu hiện tại
         self.timeout, self.delay, self.stop_on_error = timeout, delay, stop_on_error
         self.auto_retry, self.offset, self.start_at = auto_retry, offset, start_at
         self.make_name = make_name
@@ -200,7 +225,20 @@ class RunWorker(QThread):
             append_line(USED_PATH, self._name)
             path = created_path(self.flow)
             append_line(path, f"{self._name}:{self.password}")
+            self._pw_created += 1
             self.log.emit(f"✔ Đã tạo tài khoản {self._name} (lưu vào {os.path.basename(path)})")
+
+    def _next_password(self, fresh):
+        """Mật khẩu ngẫu nhiên: sinh mới khi chưa có, hoặc khi mật khẩu hiện tại đã dùng đủ
+        `random_every` tài khoản. Chỉ đổi lúc bắt đầu một tài khoản mới (`fresh`), không đổi
+        giữa chừng (chạy tiếp sau lỗi, hay gõ tên khác vào form đang mở vì tên bị trùng)."""
+        if not self.random_every:
+            return
+        if self.password is None or (fresh and self._pw_created >= self.random_every):
+            self.password = gen_password(self.password_length)
+            self._pw_created = 0
+            self.log.emit(f"🔑 Mật khẩu ngẫu nhiên mới, dùng cho {self.random_every} tài khoản "
+                          "tiếp theo (ghi kèm tên trong file tài khoản đã tạo).")
 
     def _on_step(self, i, n, step):
         if i > self.create_step:
@@ -223,6 +261,8 @@ class RunWorker(QThread):
                 core.CONTROL.check()
                 # Chạy tiếp từ sau bước tạo tài khoản: tài khoản này đã được tạo và ghi lại rồi.
                 self._name, self._created = name, start > self.create_step
+                self._next_password(fresh=not start and not replace_name)
+                self.password_set.emit(row, self.password)
                 self.account_started.emit(row)
                 self.log.emit(f"=== Tài khoản {row + 1}: {name}"
                               + (f"  (chạy tiếp từ bước {start + 1})" if start else ""))
@@ -431,6 +471,7 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.balance_updated.connect(self._on_balance_updated)
         self.accounts = []
+        self.row_passwords = {}  # dòng -> mật khẩu đã dùng (để chạy tiếp giữ đúng mật khẩu)
         self.table_names = []
         self.table_status = {}
         self.table_cost = {}
@@ -580,7 +621,9 @@ class MainWindow(QMainWindow):
         frow.addWidget(self.file_path)
         frow.addWidget(browse)
         fl.addLayout(frow)
-        self.skip_used = QCheckBox("Bỏ qua tên đã dùng (names_used.txt)")
+        self.skip_used = QCheckBox("Bỏ qua tên đã dùng")
+        self.skip_used.setToolTip("Bỏ qua tên có trong names_used.txt (đã dùng) và "
+                                  "names_taken.txt (đã tồn tại)")
         self.skip_used.setChecked(True)
         fl.addWidget(self.skip_used)
         self.mode_stack.addWidget(filew)
@@ -597,7 +640,9 @@ class MainWindow(QMainWindow):
         ic = QLabel()
         ic.setPixmap(qta.icon("fa6s.key", color=C["accent"]).pixmap(14, 14))
         pw_title.addWidget(ic)
-        pw_title.addWidget(field_label("Mật khẩu mặc định (dùng cho mọi tài khoản)"))
+        pw_label = field_label("Mật khẩu mặc định")
+        pw_label.setToolTip("Dùng chung cho mọi tài khoản, trừ khi tích Mật khẩu ngẫu nhiên")
+        pw_title.addWidget(pw_label)
         pw_title.addStretch()
         lay.addLayout(pw_title)
         self.password = QLineEdit(core.PASSWORD)
@@ -606,6 +651,39 @@ class MainWindow(QMainWindow):
         self._eye.triggered.connect(self._toggle_password)
         self.password.addAction(self._eye, QLineEdit.TrailingPosition)
         lay.addWidget(self.password)
+        self.random_pw = QCheckBox("Mật khẩu ngẫu nhiên")
+        self.random_pw.setToolTip("Mật khẩu gồm chữ thường, chữ hoa, số. Mật khẩu của từng tài "
+                                  "khoản được ghi kèm tên trong file tài khoản đã tạo.")
+        self.random_pw.setChecked(bonevn_config.get("RandomPassword") == "1")
+        self.pw_every = spin(1, 10_000, int(bonevn_config.get("PasswordEvery") or 1))
+        self.pw_every.setToolTip("Tạo xong bấy nhiêu tài khoản thì đổi sang mật khẩu mới "
+                                 "(1 = mỗi tài khoản một mật khẩu)")
+        self.pw_len = spin(PASSWORD_MIN, PASSWORD_MAX,
+                           int(bonevn_config.get("PasswordLength") or PASSWORD_LENGTH))
+        self.pw_len.setToolTip(f"Số ký tự của mật khẩu ngẫu nhiên ({PASSWORD_MIN}-{PASSWORD_MAX}; "
+                               "Roblox cần ít nhất 8)")
+        # Các dòng ngắn xếp thẳng cột: cột bên trái rộng cố định, một dòng dài sẽ đẩy cả khung
+        # bị cắt mép.
+        lay.addWidget(self.random_pw)
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        self._pw_opts = []
+        for r, (text, box, unit) in enumerate((("Đổi sau mỗi", self.pw_every, "tài khoản"),
+                                               ("Độ dài", self.pw_len, "ký tự"))):
+            box.setFixedWidth(80)
+            lab, un = field_label(text), field_label(unit)
+            grid.addWidget(lab, r, 0)
+            grid.addWidget(box, r, 1)
+            grid.addWidget(un, r, 2)
+            self._pw_opts += [lab, box, un]
+        grid.setColumnStretch(3, 1)
+        lay.addLayout(grid)
+        self.pw_len.valueChanged.connect(lambda v: bonevn_config.set("PasswordLength", str(v)))
+        self.random_pw.toggled.connect(self._on_random_pw)
+        self.pw_every.valueChanged.connect(
+            lambda v: bonevn_config.set("PasswordEvery", str(v)))
         lay.addWidget(field_label("BoneVN API key"))
         self.bonevn_key = QLineEdit(bonevn_config.get_api_key())
         self.bonevn_key.setEchoMode(QLineEdit.Password)
@@ -627,8 +705,18 @@ class MainWindow(QMainWindow):
         for w in (self.start_no, self.count, self.digits):
             w.valueChanged.connect(lambda *_: self._refresh_preview())
         self.skip_used.toggled.connect(lambda *_: self._refresh_preview())
-        self.inputs = [seg_box, self.mode_stack, self.password, self.bonevn_key]
+        self.inputs = [seg_box, self.mode_stack, self.password, self.bonevn_key,
+                       self.random_pw, self.pw_every, self.pw_len]
+        self._on_random_pw(self.random_pw.isChecked(), save=False)
         return frame
+
+    def _on_random_pw(self, on, save=True):
+        if save:
+            bonevn_config.set("RandomPassword", "1" if on else "0")
+        self.password.setEnabled(not on)
+        self.password.setPlaceholderText("Đang dùng mật khẩu ngẫu nhiên" if on else "")
+        for w in self._pw_opts:
+            w.setEnabled(on)
 
     def _build_options_card(self):
         frame, lay = card("Tùy chọn", "fa6s.sliders")
@@ -650,9 +738,10 @@ class MainWindow(QMainWindow):
         self.stop_on_error.setChecked(True)
         self.keep_front = QCheckBox("Giữ Roblox ở trước khi chạy")
         self.keep_front.setChecked(core.STAY_IN_FRONT)
-        self.script_v2 = QCheckBox("Kịch bản v2 (Roblox Player, không dùng bản MS Store)")
-        self.script_v2.setToolTip("Mở Roblox Player cài từ web, chạy tới bước chờ tài khoản "
-                                  "tạo xong. Không lấy cookie nên không cần BoneVN API key.")
+        self.script_v2 = QCheckBox("Kịch bản v2 (Roblox Player)")
+        self.script_v2.setToolTip("Dùng Roblox Player cài từ web, không dùng bản Microsoft Store. "
+                                  "Tạo tài khoản rồi đăng xuất ngay trong app; không lấy cookie "
+                                  "nên không cần BoneVN API key.")
         self.script_v2.setChecked(bonevn_config.get("ScriptV2") == "1")
         self.script_v2.toggled.connect(self._on_script_v2)
         lay.addWidget(self.stop_on_error)
@@ -1072,6 +1161,9 @@ class MainWindow(QMainWindow):
         running = state in ("running", "paused", "stopping")
         for w in self.inputs:
             w.setEnabled(not running)
+        if not running:
+            # Bật lại xong: ô mật khẩu / tuỳ chọn mật khẩu ngẫu nhiên theo đúng ô tích.
+            self._on_random_pw(self.random_pw.isChecked(), save=False)
         self.btn_start.setEnabled(state == "idle")
         self.btn_pause.setEnabled(state in ("running", "paused"))
         self.btn_pause.setText("  Tiếp tục" if state == "paused" else "  Tạm dừng")
@@ -1129,11 +1221,12 @@ class MainWindow(QMainWindow):
         if not names:
             self.log("Không có tài khoản nào để chạy.")
             return
-        if not self.password.text():
-            self.log("Hãy nhập mật khẩu.")
+        if not self.random_pw.isChecked() and not self.password.text():
+            self.log("Hãy nhập mật khẩu (hoặc tích Mật khẩu ngẫu nhiên).")
             return
         self.accounts = names
         self.results = {}
+        self.row_passwords = {}
         self._fill_table(names)
         self.acc_bar.setRange(0, len(names))
         self.acc_bar.setValue(0)
@@ -1169,10 +1262,18 @@ class MainWindow(QMainWindow):
             if prefix and nums:
                 make_name = name_maker(prefix, self.digits.value(), max(nums))
         bonevn_config.set_api_key(self.bonevn_key.text().strip())
-        self.worker = RunWorker(names, self.password.text(), self.timeout.value(),
+        random_every = self.pw_every.value() if self.random_pw.isChecked() else 0
+        if random_every:
+            # Chạy tiếp tài khoản đang dở: giữ đúng mật khẩu đã gõ cho nó.
+            password = self.row_passwords.get(offset) if start_at else None
+        else:
+            password = self.password.text()
+        self.worker = RunWorker(names, password, self.timeout.value(),
                                 self.delay.value(), self.stop_on_error.isChecked(),
                                 self.auto_retry.value(), offset=offset, start_at=start_at,
-                                make_name=make_name, flow=flow)
+                                make_name=make_name, flow=flow, random_every=random_every,
+                                password_length=self.pw_len.value())
+        self.worker.password_set.connect(self.row_passwords.__setitem__)
         self.worker.log.connect(self.log)
         self.worker.account_added.connect(self.on_account_added)
         self.worker.step.connect(self.on_step)

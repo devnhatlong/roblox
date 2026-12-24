@@ -611,7 +611,11 @@ HOME_POPUP_WAIT = 4  # chờ popup hiện ra (nó hay hiện trễ vài giây sa
 # KHÔNG bấm Continue (vd "Free item with an age check" -> Continue là sang xác minh tuổi).
 # Popup lạ (tiêu đề không có ở đây) mà có nút "Continue" cũng được nhận ra (lấy nút đó làm mốc).
 HOME_POPUP_TITLES = ["Free item with an age check", "Spawn effects are here",
-                     "Roblox is now Roblox"]  # "Roblox is now Roblox - VN!": X nằm bên trái
+                     "Roblox is now Roblox",  # "Roblox is now Roblox - VN!": X nằm bên trái
+                     "Stay in the game"]       # nút "Unlock" (sang xác minh tuổi): không bấm
+# Nút chính của popup lạ (tiêu đề chưa có trong danh sách trên): chỉ dùng làm mốc để tìm dấu X,
+# KHÔNG bấm các nút này.
+HOME_POPUP_MAIN_BUTTONS = ["=Continue", "=Unlock"]
 
 
 def _find_popup_x(img, lines, title_box):
@@ -660,16 +664,23 @@ def _popup_anchor(lines, img=None):
         box = find_text_box(lines, title)
         if box:
             return title, box
-    box = find_text_box(lines, "=Continue")
-    if box:
-        return "Continue", box
+    for btn in HOME_POPUP_MAIN_BUTTONS:
+        box = find_text_box(lines, btn)
+        if box:
+            return btn.lstrip("="), box
     return None
 
 
 def _click_outside_popup(hwnd, img, log):
-    """Bấm ra ngoài popup: dải trống sát mép trên, giữa cửa sổ (popup nằm giữa, không phủ tới
-    đó; trên Home chỗ đó cũng không có nút nào)."""
-    x, y = img.width // 2, max(int(img.height * 0.03), 8)
+    """Bấm ra ngoài popup: một điểm thuộc lớp phủ xám (~132), ưu tiên mép phải giữa cửa sổ
+    rồi dải trên cùng (popup nằm giữa; popup cao gần hết màn hình thì dải trên cùng có thể là
+    tiêu đề popup, nên không bấm cố định ở đó). Không thấy điểm xám nào thì bấm mép phải."""
+    gray = img.convert("L")
+    px = gray.load()
+    W, H = gray.size
+    pts = [(int(W * 0.985), int(H * k / 20)) for k in (10, 8, 12, 6, 14, 4, 16)]
+    pts += [(int(W * k / 20), max(int(H * 0.03), 8)) for k in (19, 18, 1, 2, 17, 3)]
+    x, y = next(((x, yy) for x, yy in pts if 112 <= px[x, yy] <= 152), pts[0])
     log(f"Bấm ra ngoài popup tại ({x}, {y}) để tắt.")
     move_mouse_to(hwnd, x, y)
     _sleep(0.3)
@@ -736,7 +747,7 @@ def click_menu_button(timeout=30, log=print, dry_run=False, state=None, tries=4)
     deadline = _now() + timeout
     attempt = dismissed = 0
     if not dry_run:
-        wait_for_any(HOME_POPUP_BUTTONS + HOME_POPUP_TITLES + ["=Continue"], HOME_POPUP_WAIT,
+        wait_for_any(HOME_POPUP_BUTTONS + HOME_POPUP_TITLES + HOME_POPUP_MAIN_BUTTONS, HOME_POPUP_WAIT,
                      lambda *_: None, state)
     while _now() < deadline and attempt < tries:
         CONTROL.check()

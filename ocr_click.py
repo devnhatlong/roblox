@@ -610,21 +610,23 @@ HOME_POPUP_WAIT = 4  # chờ popup hiện ra (nó hay hiện trễ vài giây sa
 # Tiêu đề các popup KHÔNG có nút tắt bằng chữ (chỉ có dấu X và nút "Continue"): tắt bằng dấu X,
 # KHÔNG bấm Continue (vd "Free item with an age check" -> Continue là sang xác minh tuổi).
 # Popup lạ (tiêu đề không có ở đây) mà có nút "Continue" cũng được nhận ra (lấy nút đó làm mốc).
-HOME_POPUP_TITLES = ["Free item with an age check", "Spawn effects are here"]
+HOME_POPUP_TITLES = ["Free item with an age check", "Spawn effects are here",
+                     "Roblox is now Roblox"]  # "Roblox is now Roblox - VN!": X nằm bên trái
 
 
 def _find_popup_x(img, lines, title_box):
     """Dấu X của popup có tiêu đề (hoặc nút "Continue") `title_box` (x, y, w, h): OCR thường
-    đọc dấu X thành chữ "x"; lấy chữ "x" nằm phía trên mốc, trong khoảng ngang của popup, không
-    sát mép trên. Không có thì dò bằng điểm ảnh (find_close_button)."""
+    đọc dấu X thành chữ "x"; lấy chữ "x" nằm phía trên mốc hoặc cùng hàng với mốc (X cạnh tiêu
+    đề, bên trái hay bên phải đều được), trong khoảng ngang của popup. Không có thì dò bằng
+    điểm ảnh (find_close_button)."""
     tx, ty, tw, th = title_box
     cands = []
     for t, (x, y, w, h) in lines:
         if _norm(t) != "x" or w > 30 or h > 30:
             continue
         cx, cy = x + w / 2, y + h / 2
-        # Bên phải giữa mốc, không xa quá mép phải mốc (bỏ dấu x của thẻ khác trên Home).
-        if tx + tw * 0.5 < cx < tx + tw + 260 and ty - 320 < cy < ty and cy > 15:
+        # Không xa quá 2 bên mốc (bỏ dấu x của thẻ khác trên Home, nằm dưới mốc).
+        if tx - 150 < cx < tx + tw + 160 and ty - 320 < cy < ty + th and cy > 5:
             cands.append((ty - cy, (int(cx), int(cy))))
     if cands:
         return max(cands)[1]  # dấu X ở góc trên của popup: chữ "x" cao nhất trong vùng đó
@@ -640,9 +642,12 @@ def _has_overlay(img):
     gray = img.convert("L")
     px = gray.load()
     W, H = gray.size
+    # Đo dải sát mép trên và cột sát mép phải (popup cao gần hết màn hình vẫn chừa lại phần
+    # mép); chỉ đếm điểm đúng màu xám của lớp phủ (~132).
     y = max(int(H * 0.03), 8)
-    vals = [px[int(W * k), y] for k in (0.5, 0.75, 0.97)]
-    return sum(60 <= v <= 200 for v in vals) >= 2
+    pts = [(int(W * k / 20), y) for k in range(2, 20)]
+    pts += [(int(W * 0.985), int(H * k / 20)) for k in range(1, 20)]
+    return sum(112 <= px[x, yy] <= 152 for x, yy in pts) >= 4
 
 
 def _popup_anchor(lines, img=None):

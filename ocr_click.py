@@ -166,6 +166,10 @@ V2_FLOW = DEFAULT_FLOW[:8] + [
     ("wait", "Create Account", "90"),
 ]
 
+# Kịch bản v3: chạy trên bản Microsoft Store như kịch bản gốc nhưng không lấy cookie. Tạm thời
+# dừng ngay sau bước chờ tạo xong (qua check human); các bước sau sẽ bổ sung sau.
+V3_FLOW = DEFAULT_FLOW[:8]
+
 # Bản Roblox đang làm việc: "store" (Microsoft Store / GDK) hoặc "player" (Roblox Player từ web).
 # Quyết định bản nào được mở, tìm cửa sổ và tắt.
 ROBLOX_VARIANT = "store"

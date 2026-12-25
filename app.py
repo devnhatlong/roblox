@@ -40,10 +40,15 @@ APP_DIR = core.BASE_DIR  # cạnh file .py, hoặc cạnh file .exe khi chạy b
 USED_PATH = core._used_path(core.DEFAULT_NAMES)
 CREATED_PATH = os.path.join(APP_DIR, "accounts_created.txt")
 CREATED_PATH_V2 = os.path.join(APP_DIR, "accounts_created_v2.txt")  # tài khoản tạo bằng kịch bản v2
+CREATED_PATH_V3 = os.path.join(APP_DIR, "accounts_created_v3.txt")  # tài khoản tạo bằng kịch bản v3
 
 
 def created_path(flow):
-    return CREATED_PATH_V2 if flow is core.V2_FLOW else CREATED_PATH
+    if flow is core.V2_FLOW:
+        return CREATED_PATH_V2
+    if flow is core.V3_FLOW:
+        return CREATED_PATH_V3
+    return CREATED_PATH
 TAKEN_PATH = core._taken_path(core.DEFAULT_NAMES)  # names_taken.txt: tên đã tồn tại
 
 def create_step(flow):
@@ -835,24 +840,49 @@ class MainWindow(QMainWindow):
         self.script_v2.setToolTip("Dùng Roblox Player cài từ web, không dùng bản Microsoft Store. "
                                   "Tạo tài khoản rồi đăng xuất ngay trong app; không lấy cookie "
                                   "nên không cần BoneVN API key.")
+        self.script_v3 = QCheckBox("Kịch bản v3 (Microsoft Store, không lấy cookie)")
+        self.script_v3.setToolTip("Chạy trên bản Microsoft Store như kịch bản gốc nhưng không lấy "
+                                  "cookie (không cần BoneVN API key). Hiện dừng sau bước chờ "
+                                  "tạo xong / check human.")
+        # Mỗi lúc chỉ một kịch bản: nếu cấu hình cũ bật cả hai thì giữ v2.
         self.script_v2.setChecked(bonevn_config.get("ScriptV2") == "1")
-        self.script_v2.toggled.connect(self._on_script_v2)
+        self.script_v3.setChecked(bonevn_config.get("ScriptV3") == "1"
+                                  and not self.script_v2.isChecked())
+        self.script_v2.toggled.connect(lambda on: self._on_script_toggled(self.script_v2, on))
+        self.script_v3.toggled.connect(lambda on: self._on_script_toggled(self.script_v3, on))
         lay.addWidget(self.stop_on_error)
         lay.addWidget(self.keep_front)
         lay.addWidget(self.script_v2)
+        lay.addWidget(self.script_v3)
         self.inputs += [self.timeout, self.delay, self.auto_retry, self.stop_on_error,
-                        self.keep_front, self.script_v2]
+                        self.keep_front, self.script_v2, self.script_v3]
         return frame
 
     def _current_flow(self):
-        return core.V2_FLOW if self.script_v2.isChecked() else core.DEFAULT_FLOW
+        if self.script_v2.isChecked():
+            return core.V2_FLOW
+        if self.script_v3.isChecked():
+            return core.V3_FLOW
+        return core.DEFAULT_FLOW
 
-    def _on_script_v2(self, on):
-        bonevn_config.set("ScriptV2", "1" if on else "0")
-        core.ROBLOX_VARIANT = "player" if on else "store"
-        self._hide_resume()  # số bước của 2 kịch bản khác nhau: bỏ điểm chạy tiếp cũ
-        self.log("Đã chọn kịch bản v2 (Roblox Player)." if on
-                 else "Đã chọn kịch bản gốc (Roblox Microsoft Store).")
+    def _on_script_toggled(self, box, on):
+        """Tích một kịch bản thì bỏ tích kịch bản kia (mỗi lúc chỉ chạy một flow)."""
+        other = self.script_v3 if box is self.script_v2 else self.script_v2
+        if on and other.isChecked():
+            other.blockSignals(True)
+            other.setChecked(False)
+            other.blockSignals(False)
+        bonevn_config.set("ScriptV2", "1" if self.script_v2.isChecked() else "0")
+        bonevn_config.set("ScriptV3", "1" if self.script_v3.isChecked() else "0")
+        flow = self._current_flow()
+        core.ROBLOX_VARIANT = "player" if flow is core.V2_FLOW else "store"
+        self._hide_resume()  # số bước của các kịch bản khác nhau: bỏ điểm chạy tiếp cũ
+        if flow is core.V2_FLOW:
+            self.log("Đã chọn kịch bản v2 (Roblox Player).")
+        elif flow is core.V3_FLOW:
+            self.log("Đã chọn kịch bản v3 (Microsoft Store, không lấy cookie).")
+        else:
+            self.log("Đã chọn kịch bản gốc (Roblox Microsoft Store).")
 
     def _build_controls_card(self):
         frame, lay = card()
@@ -964,7 +994,8 @@ class MainWindow(QMainWindow):
                                " Tài khoản đã tạo")
         open_btn.setObjectName("flat")
         open_btn.setToolTip(f"Mở {os.path.basename(CREATED_PATH)}, hoặc "
-                            f"{os.path.basename(CREATED_PATH_V2)} khi tích Kịch bản v2 "
+                            f"{os.path.basename(CREATED_PATH_V2)} / "
+                            f"{os.path.basename(CREATED_PATH_V3)} khi tích Kịch bản v2 / v3 "
                             "(mỗi dòng: tên:mật khẩu)")
         open_btn.clicked.connect(self._open_created)
         tools = QHBoxLayout()

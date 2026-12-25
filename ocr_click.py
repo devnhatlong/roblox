@@ -184,8 +184,8 @@ V3_FLOW = DEFAULT_FLOW[:2] + [
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),                                # popup "Are you sure?"
     ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
-    # tắt hẳn Roblox, kể cả WebView2 con của trang Security (sót nó là mở lại báo
-    # "already running" 0x800705b4)
+    # tắt hẳn Roblox (kể cả tiến trình con) rồi mở lại ngay; nếu Windows báo "already running"
+    # (0x800705b4) thì bước mở lại tự tắt hộp lỗi và mở lại tiếp
     ("close_roblox",),
     ("roblox",),                                          # mở lại Roblox
     ("wait", "Create Account", "90"),
@@ -1445,9 +1445,39 @@ def close_roblox(log=print, settle=None):
 # Tắt Roblox xong chờ thêm bấy nhiêu giây cho Windows dọn xong rồi mới mở lại.
 ROBLOX_EXIT_SETTLE = 3
 # Mở Roblox bị báo "already running" (0x800705b4: dịch vụ game của Windows chưa nhả bản
-# Microsoft Store vừa tắt): tắt hẳn rồi chờ bấy nhiêu giây (nhân theo số lần thử) mới mở lại.
-RELAUNCH_WAIT = 10
+# Microsoft Store vừa tắt): tắt hộp lỗi, chờ bấy nhiêu giây rồi mở lại ngay, tối đa
+# RELAUNCH_TRIES lần.
+RELAUNCH_WAIT = 2
+RELAUNCH_TRIES = 8
 PROCESS_TERMINATE = 0x0001
+
+
+def find_launch_error_window():
+    """Hộp lỗi khởi động của bản Microsoft Store ("Something went wrong launching your game"
+    / "already running"): hiện trong cửa sổ của gamingservicesui.exe, tiêu đề "Roblox " (có
+    dấu cách cuối) nên find_roblox_window không thấy. Cửa sổ này CŨNG LÀ màn hình chờ (logo
+    Roblox nền đen) của mọi lần mở bình thường, nên chỉ coi là lỗi khi đọc được chữ lỗi.
+    Trả về HWND hoặc None."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(hwnd, _):
+        if user32.IsWindowVisible(hwnd) and _window_title(hwnd).strip() == "Roblox":
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if _process_name(pid.value) == "gamingservicesui.exe":
+                found.append(hwnd)
+        return True
+
+    user32.EnumWindows(cb, 0)
+    for hwnd in found:
+        try:
+            lines = read_lines(capture_window(hwnd))
+        except RuntimeError:
+            continue
+        if any(find_text(lines, t) for t in ALREADY_RUNNING):
+            return hwnd
+    return None
 # Chữ trên hộp lỗi khi mở Roblox (bản trước chưa tắt hẳn hoặc lỗi kết nối server Roblox).
 ALREADY_RUNNING = [
     "already running",
@@ -1478,13 +1508,24 @@ def open_roblox_and_wait(log=print):
         # Roblox còn chạy ngầm không có cửa sổ: mở lên sẽ báo "already running".
         log("Roblox đang chạy ngầm (không có cửa sổ): tắt hẳn trước khi mở.")
         close_roblox(log, settle=0)
-    for attempt in range(1, 4):
+    for attempt in range(1, RELAUNCH_TRIES + 1):
         launch_roblox(log)
         deadline = _now() + LAUNCH_WAIT
-        hwnd = None
+        hwnd = err = None
         while _now() < deadline and not hwnd:
             hwnd = find_roblox_window()
+            err = None if hwnd else find_launch_error_window()
+            if err:
+                break
             _sleep(1)
+        if err:
+            # Gaming Services báo "already running": tắt hộp lỗi + GameLaunchHelper, chờ rồi mở lại.
+            log(f"Microsoft Store báo 'This game is already running' (lần {attempt}): tắt hộp "
+                "lỗi rồi mở lại...")
+            user32.PostMessageW(err, WM_CLOSE, 0, 0)
+            close_roblox(log, settle=0)
+            _sleep(RELAUNCH_WAIT)
+            continue
         if not hwnd:
             log(f"Roblox không mở sau {LAUNCH_WAIT} giây.")
             return None

@@ -7,7 +7,11 @@
       "Bash(python -)",
       "Bash(python -m py_compile ocr_click.py)",
       "Bash(python -c \"import ast;[ast.parse\\(open\\(f,encoding='utf-8'\\).read\\(\\)\\) for f in \\('app.py','ocr_click.py'\\)];print\\('ok'\\)\")",
-      "Bash(python -c \"import ast;[ast.parse\\(open\\(f,encoding='utf-8'\\).read\\(\\)\\) for f in \\('app.py','config.py'\\)];print\\('ok'\\)\")"
+      "Bash(python -c \"import ast;[ast.parse\\(open\\(f,encoding='utf-8'\\).read\\(\\)\\) for f in \\('app.py','config.py'\\)];print\\('ok'\\)\")",
+      "PowerShell(Get-CimInstance Win32_Process -Filter \"ProcessId=512 or ProcessId=2096\" | Select-Object ProcessId,ParentProcessId,Name,CreationDate,@{n='Cmd';e={$_.CommandLine.Substring\\(0,[Math]::Min\\(400,$_.CommandLine.Length\\)\\)}} | Format-List)",
+      "Bash(python -c \"import ast;ast.parse\\(open\\('ocr_click.py',encoding='utf-8'\\).read\\(\\)\\);print\\('ok'\\)\")",
+      "Bash(python \"C:/Users/PV01/AppData/Local/Temp/claude/s/207556588240/scratchpad/watch_roblox.py\" \"C:/Users/PV01/AppData/Local/Temp/claude/s/207556588240/scratchpad/roblox_watch.log\")",
+      "PowerShell(Get-CimInstance Win32_Process -Filter \"ProcessId=29664 or ProcessId=18400\" | Select-Object ProcessId,ParentProcessId,Name,CreationDate,CommandLine | Format-List; Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'gaming|xbox|gamelaunch|roblox' } | Select-Object ProcessId,ParentProcessId,Name,CreationDate | Format-Table -AutoSize)"
     ]
   }
 }

@@ -6,7 +6,8 @@
       "PowerShell(cmd /c \"d:\\\\Project\\\\Roblox\\\\build_exe.bat\" > d:\\\\Project\\\\Roblox\\\\build\\\\build_log.txt 2>&1; $LASTEXITCODE; Get-Content d:\\\\Project\\\\Roblox\\\\build\\\\build_log.txt -Tail 5)",
       "Bash(python -)",
       "Bash(python -m py_compile ocr_click.py)",
-      "Bash(python -c \"import ast;[ast.parse\\(open\\(f,encoding='utf-8'\\).read\\(\\)\\) for f in \\('app.py','ocr_click.py'\\)];print\\('ok'\\)\")"
+      "Bash(python -c \"import ast;[ast.parse\\(open\\(f,encoding='utf-8'\\).read\\(\\)\\) for f in \\('app.py','ocr_click.py'\\)];print\\('ok'\\)\")",
+      "Bash(python -c \"import ast;[ast.parse\\(open\\(f,encoding='utf-8'\\).read\\(\\)\\) for f in \\('app.py','config.py'\\)];print\\('ok'\\)\")"
     ]
   }
 }

@@ -86,7 +86,7 @@ def step_text(step):
         args = [step[1]]  # bỏ số bước làm lại và các chữ "đã xong"
     elif kind == "dismiss_cookie":
         args = []
-    if kind in ("click_back", "close", "wait", "wait_gone", "click_if"):
+    if kind in ("click_back", "close", "wait", "wait_gone", "click_if", "close_roblox"):
         args = [a for a in args if not a.isdigit()]  # số giây / số bước, không cần hiện
     # Hiện gọn: bỏ "=" (khớp đúng chữ) và "#số" (chỗ thứ mấy), "A|B" thành "A / B".
     args = [" / ".join(dict.fromkeys(re.sub(r"#-?\d+$", "", p.strip()).lstrip("=")
@@ -631,7 +631,10 @@ class MainWindow(QMainWindow):
         g.setContentsMargins(0, 0, 0, 0)
         g.setHorizontalSpacing(10)
         g.setVerticalSpacing(4)
-        self._saved_prefix = bonevn_config.get("NamePrefix").strip() or "moichoigamema"
+        # Đã lưu (kể cả để trống: tên ngẫu nhiên không cần tiền tố) thì dùng đúng giá trị đó;
+        # chưa lưu lần nào mới dùng tiền tố mặc định.
+        self._saved_prefix = (bonevn_config.get("NamePrefix").strip()
+                              if bonevn_config.has("NamePrefix") else "moichoigamema")
         self.prefix = QLineEdit(self._saved_prefix)
         self.prefix.setPlaceholderText("Tiền tố, vd moichoigamema")
         self.start_no = spin(0, 9_999_999, suggest_start(self._saved_prefix))
@@ -1234,7 +1237,7 @@ class MainWindow(QMainWindow):
 
     def _save_prefix(self):
         prefix = self.prefix.text().strip()
-        if not prefix or prefix == self._saved_prefix:
+        if prefix == self._saved_prefix:
             return
         bonevn_config.set("NamePrefix", prefix)
         self._saved_prefix = prefix

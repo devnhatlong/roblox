@@ -42,6 +42,11 @@ def get(key: str) -> str:
     return _VALUES.get(key, "")
 
 
+def has(key: str) -> bool:
+    """Đã từng lưu `key` chưa (kể cả lưu giá trị rỗng)."""
+    return key in _VALUES
+
+
 def set(key: str, value: str) -> None:  # noqa: A001 - mirror C# Settings.Set
     with _LOCK:
         _VALUES[key] = value or ""

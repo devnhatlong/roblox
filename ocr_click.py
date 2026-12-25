@@ -182,7 +182,8 @@ V3_FLOW = DEFAULT_FLOW[:8] + [
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),                                # popup "Are you sure?"
     ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
-    ("close_roblox",),
+    # tắt hẳn Roblox rồi chờ 20 giây: mở lại ngay thì Windows báo "already running" (0x800705b4)
+    ("close_roblox", "20"),
     ("roblox",),                                          # mở lại Roblox
     ("wait", "Create Account", "90"),
 ]
@@ -1370,6 +1371,9 @@ def close_roblox(log=print, settle=None):
 
 # Tắt Roblox xong chờ thêm bấy nhiêu giây cho Windows dọn xong rồi mới mở lại.
 ROBLOX_EXIT_SETTLE = 3
+# Mở Roblox bị báo "already running" (0x800705b4: dịch vụ game của Windows chưa nhả bản
+# Microsoft Store vừa tắt): tắt hẳn rồi chờ bấy nhiêu giây (nhân theo số lần thử) mới mở lại.
+RELAUNCH_WAIT = 10
 PROCESS_TERMINATE = 0x0001
 # Chữ trên hộp lỗi khi mở Roblox (bản trước chưa tắt hẳn hoặc lỗi kết nối server Roblox).
 ALREADY_RUNNING = [
@@ -1388,7 +1392,7 @@ def _fix_already_running(lines, state, log=print):
         return False
     log("Roblox báo lỗi khởi động / kết nối server: tắt hẳn rồi mở lại...")
     close_roblox(log, settle=0)
-    _sleep(3)
+    _sleep(RELAUNCH_WAIT)
     open_roblox_and_wait(log)
     return True
 
@@ -1421,9 +1425,10 @@ def open_roblox_and_wait(log=print):
             wait_screen_stable(hwnd, quiet=1.5, timeout=10)
             _sleep(1.0)
             return hwnd
-        log(f"Roblox báo '{found}' (lần {attempt}): tắt hẳn rồi mở lại...")
+        wait = RELAUNCH_WAIT * attempt  # Windows chưa nhả game: lần sau chờ lâu hơn
+        log(f"Roblox báo '{found}' (lần {attempt}): tắt hẳn, chờ {wait} giây rồi mở lại...")
         close_roblox(log, settle=0)
-        _sleep(3)
+        _sleep(wait)
     log("Không mở lại được Roblox.")
     return None
 
@@ -2926,6 +2931,11 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             ok = dry_run or close_browser_tab(log, state)
         elif step[0] == "close_roblox":
             ok = dry_run or close_roblox(log)
+            if ok and len(step) > 1 and not dry_run:
+                # ("close_roblox", giây): tắt xong chờ thêm cho Windows nhả game hẳn rồi mới
+                # mở lại (kịch bản gốc tự có khoảng nghỉ này nhờ bước lấy cookie).
+                log(f"Chờ {step[1]} giây cho Windows dọn xong trước khi mở lại Roblox...")
+                _sleep(int(step[1]))
         elif step[0] == "get_cookie_logout":
             if dry_run:
                 ok = True

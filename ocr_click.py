@@ -169,7 +169,9 @@ V2_FLOW = DEFAULT_FLOW[:8] + [
 # Kịch bản v3: chạy trên bản Microsoft Store như kịch bản gốc nhưng không lấy cookie. Tạo
 # xong (qua check human) thì tắt popup quảng cáo, rồi đăng xuất mọi phiên khác ngay trong app
 # (More -> Settings -> Security -> Log Out of All Other Sessions), tắt hẳn Roblox và mở lại.
-V3_FLOW = DEFAULT_FLOW[:8] + [
+V3_FLOW = DEFAULT_FLOW[:2] + [
+    ("year", "2020", "2012", "only_year"),  # tháng/ngày có sẵn: chỉ chọn năm, không dò "----"
+] + DEFAULT_FLOW[3:8] + [
     ("dismiss_popups",),   # tắt popup quảng cáo (Dismiss / Not now / dấu X / bấm ra ngoài)
     ("click", "=More"),    # mục "More" ở thanh bên trái
     # để chuột tại ô Marketplace, lăn xuống mỗi lượt 4 nấc tới khi thấy ô Settings
@@ -2874,7 +2876,10 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
         if step[0] == "year":
             # Hộp ngày sinh mở ra với cột trống ("----"): lăn chọn từng cột trước, rồi chọn
             # năm tại hàng đang chọn (không có chữ mốc năm như thường lệ).
-            at = None if dry_run else fill_empty_birthday(timeout, log, state)
+            # ("year", mốc, năm, "only_year"): tháng/ngày luôn có sẵn (bản Microsoft Store):
+            # bỏ qua bước dò cột trống cho nhanh, chỉ chọn năm.
+            only_year = len(step) > 3 and step[3] == "only_year"
+            at = None if dry_run or only_year else fill_empty_birthday(timeout, log, state)
             if at is False:
                 ok = False
             else:

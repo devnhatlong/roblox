@@ -184,9 +184,10 @@ V3_FLOW = DEFAULT_FLOW[:2] + [
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),                                # popup "Are you sure?"
     ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
-    # tắt hẳn Roblox (kể cả tiến trình con) rồi mở lại ngay; nếu Windows báo "already running"
-    # (0x800705b4) thì bước mở lại tự tắt hộp lỗi và mở lại tiếp
-    ("close_roblox",),
+    # kill thẳng Roblox (kể cả tiến trình con), KHÔNG đóng cửa sổ: đóng cửa sổ thì Roblox chạy
+    # ngầm ở khay, kill bản đó xong mở lại bị "already running" (0x800705b4) mấy lần liền.
+    # Nếu vẫn gặp lỗi đó thì bước mở lại tự tắt hộp lỗi và mở lại tiếp.
+    ("close_roblox", "kill"),
     ("roblox",),                                          # mở lại Roblox
     ("wait", "Create Account", "90"),
 ]
@@ -1402,15 +1403,21 @@ CREATE_SETTLE = 1
 WM_CLOSE = 0x0010
 
 
-def close_roblox(log=print, settle=None):
+def close_roblox(log=print, settle=None, graceful=True):
     """Tắt app Roblox: gửi lệnh đóng cửa sổ, chờ một chút rồi buộc tắt hẳn tiến trình (để lần
-    mở sau app đọc lại phiên đăng nhập từ đầu). Trả về True nếu đã tắt."""
+    mở sau app đọc lại phiên đăng nhập từ đầu). Trả về True nếu đã tắt.
+    `graceful=False`: kill thẳng, KHÔNG gửi lệnh đóng cửa sổ. Bản Microsoft Store khi bị đóng
+    cửa sổ sẽ tự mở lại một bản chạy ngầm ở khay hệ thống (RobloxPlayerBeta.exe
+    --launch-to-tray); kill bản đó thì Gaming Services giữ trạng thái "đang chạy" ~30 giây,
+    mở lại bị "already running" (0x800705b4) nhiều lần. Kill thẳng thì mở lại được ngay."""
     _sleep(CREATE_SETTLE if settle is None else settle)
     # Ghi lại cả cây tiến trình TRƯỚC khi đóng: Roblox thoát trước thì tiến trình con (WebView2
     # của trang Settings) thành mồ côi, không còn dò được qua tiến trình cha nữa.
     tree = {pid: _process_path(pid) for pid in _roblox_pids()}
     hwnd = find_roblox_window()
-    if hwnd:
+    if not graceful:
+        log("Tắt Roblox (kill thẳng, không đóng cửa sổ để Roblox không chạy ngầm ở khay)...")
+    elif hwnd:
         log("Tắt Roblox...")
         user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
         deadline = _now() + 8
@@ -3047,12 +3054,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
         elif step[0] == "close_tab":
             ok = dry_run or close_browser_tab(log, state)
         elif step[0] == "close_roblox":
-            ok = dry_run or close_roblox(log)
-            if ok and len(step) > 1 and not dry_run:
-                # ("close_roblox", giây): tắt xong chờ thêm cho Windows nhả game hẳn rồi mới
-                # mở lại (kịch bản gốc tự có khoảng nghỉ này nhờ bước lấy cookie).
-                log(f"Chờ {step[1]} giây cho Windows dọn xong trước khi mở lại Roblox...")
-                _sleep(int(step[1]))
+            # ("close_roblox", "kill"): kill thẳng, không gửi lệnh đóng cửa sổ (xem close_roblox)
+            ok = dry_run or close_roblox(log, graceful=not (len(step) > 1 and step[1] == "kill"))
         elif step[0] == "get_cookie_logout":
             if dry_run:
                 ok = True

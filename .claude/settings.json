@@ -11,7 +11,8 @@
       "PowerShell(Get-CimInstance Win32_Process -Filter \"ProcessId=512 or ProcessId=2096\" | Select-Object ProcessId,ParentProcessId,Name,CreationDate,@{n='Cmd';e={$_.CommandLine.Substring\\(0,[Math]::Min\\(400,$_.CommandLine.Length\\)\\)}} | Format-List)",
       "Bash(python -c \"import ast;ast.parse\\(open\\('ocr_click.py',encoding='utf-8'\\).read\\(\\)\\);print\\('ok'\\)\")",
       "Bash(python \"C:/Users/PV01/AppData/Local/Temp/claude/s/207556588240/scratchpad/watch_roblox.py\" \"C:/Users/PV01/AppData/Local/Temp/claude/s/207556588240/scratchpad/roblox_watch.log\")",
-      "PowerShell(Get-CimInstance Win32_Process -Filter \"ProcessId=29664 or ProcessId=18400\" | Select-Object ProcessId,ParentProcessId,Name,CreationDate,CommandLine | Format-List; Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'gaming|xbox|gamelaunch|roblox' } | Select-Object ProcessId,ParentProcessId,Name,CreationDate | Format-Table -AutoSize)"
+      "PowerShell(Get-CimInstance Win32_Process -Filter \"ProcessId=29664 or ProcessId=18400\" | Select-Object ProcessId,ParentProcessId,Name,CreationDate,CommandLine | Format-List; Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'gaming|xbox|gamelaunch|roblox' } | Select-Object ProcessId,ParentProcessId,Name,CreationDate | Format-Table -AutoSize)",
+      "Bash(grep -v \"webview2.exe \\\\[con\\\\] pid=[0-9]* cha=[0-9]*$\")"
     ]
   }
 }

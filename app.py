@@ -86,6 +86,8 @@ def step_text(step):
         args = [step[1]]  # bỏ số bước làm lại và các chữ "đã xong"
     elif kind == "dismiss_cookie":
         args = []
+    elif kind == "close_roblox":
+        args = []
     elif kind == "year":
         args = list(step[1:3])  # bỏ cờ "only_year"
     if kind in ("click_back", "close", "wait", "wait_gone", "click_if", "close_roblox"):

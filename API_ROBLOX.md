@@ -1,0 +1,186 @@
+# API Roblox — ghi từ log thực tế (bản Microsoft Store, 25/12/2026)
+
+Tài liệu này ghi lại các API bắt được khi chạy v3 trên bản Microsoft Store, lấy từ:
+- **netlog** (`netlog/*.jsonl`): request của **trang web nhúng** (WebView2) — bắt được tham số + response đầy đủ.
+- **log client** (`%LOCALAPPDATA%\RobloxPCGDK\logs\*.log`): request **native của app** — chỉ thấy URL + mã trạng thái, không thấy body.
+
+> Ghi chú độ tin cậy:
+> - **[Bắt đủ]**: có cả tham số gửi và response thật.
+> - **[Chỉ URL]**: lấy từ log client, không có body.
+> - **[Chưa bắt]**: biết là có nhưng chưa ghi được request — cần xác minh thêm.
+
+---
+
+## 0. Pattern chung: CSRF token (x-csrf-token)
+
+Mọi API ghi dữ liệu (POST/PATCH/DELETE) của Roblox đều cần header `x-csrf-token`. Cách lấy:
+
+1. Gửi request **không token** (hoặc token cũ) → server trả **403** kèm header `x-csrf-token: <token mới>`.
+2. Gửi lại đúng request đó **với token vừa nhận** → mới được xử lý.
+
+Bằng chứng (từ netlog, endpoint `/v2/captcha`):
+
+| Lần | req `x-csrf-token` | mã | resp header `x-csrf-token` |
+|-----|--------------------|----|----------------------------|
+| 1 | `MsbHgG5AkVcF` (cũ) | 403 | `pIyizNx2Y0jp` (mới) |
+| 2 | `pIyizNx2Y0jp` (mới) | 403 | *(không trả lại)* → token hợp lệ, 403 lần này là lý do khác (cần challenge) |
+
+Token đổi theo phiên, sống vài phút. Luôn bắt từ response 403 đầu tiên.
+
+---
+
+## 1. Tạo tài khoản (signup) — native
+
+### `POST https://auth.roblox.com/v2/signup/linked` **[Chỉ URL]**
+
+Bản Microsoft Store tạo tài khoản **liên kết Xbox** (khác bản web dùng `/v2/signup`).
+
+- **Trước khi qua check human** → `403`:
+  ```json
+  {"errors":[{"code":0,"message":"Challenge is required to authorize the request"}]}
+  ```
+  App đọc 403 này rồi mở trang check human (mục 3).
+- **Sau khi qua check human** → kỳ vọng `200` + Set-Cookie `.ROBLOSECURITY` (tài khoản đăng nhập luôn). Trong log client chỉ thấy `Security cookie value changed` + `rbxuid=<userId>` mới.
+
+> Body gửi (tên, mật khẩu, ngày sinh, token Xbox, redemptionToken của captcha) đi qua HTTP native, **không bắt được** trong WebView. Muốn lấy phải chặn ở tầng native (proxy HTTPS) — bản Store khó vì file nằm trong `WindowsApps`.
+
+### `POST https://auth.roblox.com/v1/external/login` **[Chỉ URL]**
+
+Bắt tay đăng nhập Xbox lúc mở app. Quan sát thấy `400 Bad Request` / `401` khi chưa có phiên — là bình thường trong lúc khởi động.
+
+---
+
+## 2. Check human (captcha) — PerimeterX, trong WebView2
+
+Roblox dùng **PerimeterX** (thấy rõ `px-cloud.net`, `captcha.px-cdn.net`, `client.perimeterx.net`).
+
+> ⚠️ **Quan trọng:** nếu WebView2 mở kèm `--remote-debugging-port`, PerimeterX phát hiện trình duyệt bị điều khiển và **đánh rớt check human dù verify tay** (xem log `CaptchaV2_AbrFailed`, không bao giờ có `challengeCompleted`). Khi tạo tài khoản KHÔNG được bật cổng debug.
+
+### `GET https://www.roblox.com/challenge/cdn/hybrid` **[Bắt đủ]**
+
+Trang HTML chứa captcha, nhúng vào app. → `200`.
+
+Query chính: `challenge-type=generic`, `app-type=windows`, `challenge-metadata-json=<base64>`, `generic-challenge-type=captchav2`.
+
+`challenge-metadata-json` giải base64 ra:
+```json
+{
+  "challengeId": "us-central-ff4b5c71-64b9-44fa-99ba-0d25f9fc78ef",
+  "redemptionToken": "",
+  "sharedParameters": {
+    "shouldAnalyze": false,
+    "genericChallengeId": "us-central-ff4b5c71-64b9-44fa-99ba-0d25f9fc78ef",
+    "useContinueMode": false,
+    "renderNativeChallenge": false,
+    "delayParameters": null,
+    "eligibleMethods": []
+  },
+  "mode": "CAPTCHA_MODE_INVALID",
+  "actionType": "ACTION_TYPE_WEB_SIGNUP"
+}
+```
+
+### `POST https://apis.roblox.com/v2/captcha` **[Bắt đủ]**
+
+Khởi tạo captcha cho một `challenge_id`.
+
+- **Header:** `x-csrf-token`, `content-type: application/json;charset=UTF-8`, `referer: https://www.roblox.com/`
+- **Body gửi:**
+  ```json
+  {"challenge_id":"us-central-fb676ffd-1bcc-447c-997b-d845a40dff19"}
+  ```
+- **Response khi token sai** → `403`:
+  ```json
+  {"errors":[{"code":0,"message":"XSRF token invalid"}]}
+  ```
+- **Response khi token đúng (cần hiện captcha)** → `403`, trả cấu hình PerimeterX:
+  ```json
+  {
+    "appId": "PXbf8PROpW",
+    "jsClientSrc": "https://client.perimeterx.net/PXbf8PROpW/main.min.js",
+    "firstPartyEnabled": false,
+    "vid": "740b33a1-f09a-11f1-b9c7-06a106b0b39d",
+    "uuid": "ed2cba80-004d-11f2-a1a3-5d9882d81fe2",
+    "hostUrl": "https://collector-PXbf8PROpW.perimeterx.net",
+    "blockScript": "https://captcha.px-cdn.net/PXbf8PROpW/captcha.js?a=c&u=<uuid>&v=<vid>&m=0&b=<base64 url>&h=<base64 method>",
+    "altBlockScript": "https://captcha.px-cloud.net/PXbf8PROpW/captcha.js?..."
+  }
+  ```
+  App dùng config này để tải và hiện captcha. Người dùng giải xong, PerimeterX cấp `redemptionToken` → app gắn vào request signup (mục 1).
+
+### `POST https://apis.roblox.com/account-security-service/v1/metrics/record` **[Bắt đủ]**
+
+Chỉ là **đo đạc/telemetry** của luồng captcha (không cần cho logic), nhưng hữu ích để **biết captcha đang ở bước nào**.
+
+- **Body gửi** (ví dụ các mốc):
+  ```json
+  {"name":"event_captcha_v2","value":1,"labelValues":{"event_type":"CaptchaV2_ChallengeInitialized","application_type":"windows","action_type":"ACTION_TYPE_WEB_SIGNUP"}}
+  {"name":"event_generic_hybrid","value":1,"labelValues":{"hybrid_target":"challengeDisplayed","challenge_type":"captchav2"}}
+  ```
+- **Response** → `200 {}`
+
+Các `event_type` quan sát được, theo thứ tự:
+`CaptchaV2_ChallengeInitialized` → `CaptchaV2_AbrLoaded` → `CaptchaV2_ChallengeDisplayed` → (**thành công**) `CaptchaV2_...Completed` / (**thất bại**) `CaptchaV2_AbrFailed`.
+
+> Dấu hiệu rớt check human: có `CaptchaV2_AbrFailed` lặp lại và **không** có mốc `challengeCompleted`.
+
+---
+
+## 3. Đăng xuất — native
+
+### `POST https://auth.roblox.com/v1/xbox-live/disconnect` **[Chỉ URL]**
+
+Gọi khi bấm **Log Out** trong app (More → Log Out). Ngắt liên kết Xbox, sau đó app `restartLuaApp` và về trang Create Account. Quan sát thấy Set-Cookie (đổi cookie theo dõi) kèm theo.
+
+### Đăng xuất mọi phiên khác (Settings → Security → "Log Out of All Other Sessions") **[Chưa bắt]**
+
+Chưa ghi được request này (nút nằm trong WebView trang Security, chưa rơi vào cửa sổ bắt log). Endpoint chuẩn của Roblox web là:
+`POST https://auth.roblox.com/v2/logout-all-sessions-and-reauthenticate` — **cần xác minh lại bằng netlog** khi mở đúng trang Security.
+
+---
+
+## 4. Xác thực cookie — gọi API trực tiếp
+
+### `GET https://users.roblox.com/v1/users/authenticated` **[Chuẩn, chưa bắt trong log này]**
+
+Dùng để kiểm tra một cookie `.ROBLOSECURITY` thuộc tài khoản nào.
+
+- **Header:** `Cookie: .ROBLOSECURITY=<giá trị cookie>`
+- **Response (chuẩn Roblox):**
+  ```json
+  {"id": 12290041553, "name": "<username>", "displayName": "<tên hiển thị>"}
+  ```
+- Cookie sai/hết hạn → `401 {"errors":[{"code":0,"message":"Authorization has been denied for this request."}]}`
+
+> `.ROBLOSECURITY` đọc được từ WebView2 (dài ~1195 ký tự). Đây là thứ cần để gọi mọi API thay cho đăng nhập. Giữ bí mật, không commit.
+
+---
+
+## 5. Các API khác thấy trong log (tham khảo, [Chỉ URL])
+
+| Endpoint | Khi nào | Mã quan sát |
+|----------|---------|-------------|
+| `GET users.roblox.com/v1/users/authenticated/app-launch-info` | mở app | 401 (chưa đăng nhập) / 200 |
+| `GET users.roblox.com/v1/users/authenticated/roles` | sau đăng nhập | — |
+| `POST apis.roblox.com/challenge-dialog-service/v1/dialogs` | luồng challenge | 401 / 200 |
+| `GET apis.roblox.com/discovery-api/v2/home-page` | vào Home | — |
+| `GET contacts.roblox.com/v1/user/get-tags` | Home | — |
+| `GET accountsettings.roblox.com/v1/email` | Settings | — |
+| `GET economy.roblox.com/v1/users/<id>/currency` | hiện Robux | 401 khi chưa auth |
+
+---
+
+## Tóm tắt một vòng tạo tài khoản (v3, Store)
+
+```
+1. mở app → external/login (Xbox)                         [native]
+2. POST /v2/signup/linked → 403 "Challenge is required"   [native]
+3. mở trang /challenge/cdn/hybrid (captcha PerimeterX)    [webview]
+   - POST /v2/captcha (CSRF → PX config)                  [webview]
+   - người dùng giải → redemptionToken
+   - metrics: challengeDisplayed → challengeCompleted     [webview]
+4. POST /v2/signup/linked (kèm redemptionToken) → 200     [native]
+   → Set-Cookie .ROBLOSECURITY, rbxuid mới
+5. (đăng xuất) Settings → Security → Log Out of All Other Sessions  [webview, chưa bắt]
+6. More → Log Out → xbox-live/disconnect → về Create Account       [native]
+```

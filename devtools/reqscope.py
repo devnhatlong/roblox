@@ -3,7 +3,8 @@
   1) Bảng LIVE ở http://127.0.0.1:8777: request hiện tới đâu thấy tới đó, tô màu theo mã,
      phân loại (API / tĩnh / telemetry), lọc nhiễu, gõ tìm, bấm từng dòng xem header + body.
   2) LƯU FILE trong netlog/: reqscope-<giờ>.jsonl (đầy đủ) + reqscope-<giờ>.txt (gọn).
-  3) LẤY COOKIE: khi bắt được tài khoản mới, ghi userId:username:cookie vào netlog/cookies.txt.
+  3) LẤY COOKIE: khi bắt được tài khoản mới, ghi tên:mật khẩu:cookie vào netlog/cookies.txt
+     (mật khẩu tra từ accounts_created*.txt theo username).
 
 Đọc qua cổng debug WebView2 (CDP, cổng 9222) nên Roblox phải mở KÈM cổng debug (dùng --launch
 để tự mở lại). Thay thế cho roblox_netlog.py cũ (đã gộp vào đây).
@@ -47,6 +48,28 @@ MAX_BODY = 8000        # cắt body dài hơn bấy nhiêu ký tự
 LOG_DIR = os.path.join(_ROOT, "netlog")  # thư mục lưu file (txt/jsonl/cookies)
 COOKIE_FILE = os.path.join(LOG_DIR, "cookies.txt")
 ENV_NAME = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
+# File tài khoản do app tạo (dạng mỗi dòng "tên:mật khẩu"), dùng để tra mật khẩu theo username.
+ACCOUNT_FILES = [os.path.join(_ROOT, n) for n in
+                 ("accounts_created.txt", "accounts_created_v2.txt", "accounts_created_v3.txt")]
+
+
+def _lookup_password(name):
+    """Tra mật khẩu theo username trong các accounts_created*.txt (mỗi dòng 'tên:mật khẩu').
+    Trả về mật khẩu của dòng khớp MỚI NHẤT (so khớp không phân biệt hoa/thường), hoặc None."""
+    if not name:
+        return None
+    target = name.strip().lower()
+    found = None
+    for path in ACCOUNT_FILES:
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    u, sep, pw = line.strip().partition(":")
+                    if sep and u.strip().lower() == target:
+                        found = pw.strip()  # giữ dòng cuối cùng khớp = mới nhất
+        except FileNotFoundError:
+            continue
+    return found
 
 
 # ---------------------------------------------------------------- mở Roblox kèm cổng debug
@@ -257,8 +280,8 @@ def _note(method, status, cat, text, detail=""):
 
 
 async def capture_cookie(browser, raw, state):
-    """Đọc .ROBLOSECURITY trong WebView2; khi đổi sang tài khoản mới thì xác minh qua API và ghi
-    userId:username:cookie vào cookies.txt (cookie LUÔN ghi nguyên văn vào file đó)."""
+    """Đọc .ROBLOSECURITY trong WebView2; khi đổi sang tài khoản mới thì xác minh qua API, tra
+    mật khẩu theo username rồi ghi tên:mật khẩu:cookie vào cookies.txt (cookie LUÔN ghi nguyên văn)."""
     if not browser.contexts:
         return
     try:
@@ -276,11 +299,19 @@ async def capture_cookie(browser, raw, state):
     who = await asyncio.get_event_loop().run_in_executor(None, _whoami, val)
     if who and who[0]:
         uid, name = who
+        pw = await asyncio.get_event_loop().run_in_executor(None, _lookup_password, name)
         os.makedirs(LOG_DIR, exist_ok=True)
         with open(COOKIE_FILE, "a", encoding="utf-8") as f:
-            f.write(f"{uid}:{name}:{val}\n")
-        _note("COOKIE", 200, "api", f"Tài khoản MỚI {name} (id {uid}) → ghi vào cookies.txt",
-              val if raw else _mask(val))
+            f.write(f"{name}:{pw or ''}:{val}\n")
+        if pw:
+            _note("COOKIE", 200, "api",
+                  f"Tài khoản MỚI {name} (id {uid}) → ghi tên:mật khẩu:cookie vào cookies.txt",
+                  val if raw else _mask(val))
+        else:
+            _note("COOKIE", 404, "api",
+                  f"Tài khoản MỚI {name} (id {uid}) nhưng KHÔNG thấy mật khẩu trong "
+                  f"accounts_created*.txt → ghi tên::cookie (mật khẩu trống)",
+                  val if raw else _mask(val))
     else:
         _note("COOKIE", 0, "other", "Có .ROBLOSECURITY nhưng API chưa xác thực (đang tạo dở?)",
               val if raw else _mask(val))

@@ -1,0 +1,135 @@
+20:36:49 COOKIE 0 [other] ReqScope Có .ROBLOSECURITY nhưng API chưa xác thực (đang tạo dở?)
+    trả: <ẩn 1194 ký tự>
+20:36:55 POST 403 [api] apis.roblox.com /v2/captcha
+    gửi: {"challenge_id":"us-central-9c449ba8-f270-439d-9bc9-46dc1c5d78c6"}
+    trả: {"errors":[{"code":0,"message":"XSRF token invalid"}]}
+
+20:36:55 POST 200 [api] apis.roblox.com /v2/captcha
+    gửi: {"challenge_id":"us-central-9c449ba8-f270-439d-9bc9-46dc1c5d78c6"}
+    trả: {"redemption_token":"677c915c-7a94-44cb-ab0c-e6f3d4a6d2ee"}
+20:36:56 POST 200 [api] apis.roblox.com /challenge/v1/continue
+    gửi: {"challengeId":"us-central-9c449ba8-f270-439d-9bc9-46dc1c5d78c6","challengeType":"captchav2","challengeMetadata":"{\"redemptionToken\":\"677c915c-7a94-44cb-ab0c-e6f3d4a6d2ee\"}"}
+    trả: {"challengeId":"us-central-9c449ba8-f270-439d-9bc9-46dc1c5d78c6","challengeType":"","challengeMetadata":""}
+20:37:12 COOKIE 200 [api] ReqScope Tài khoản MỚI qakm5j24pb (id 12291995848) → ghi vào cookies.txt
+    trả: <ẩn 985 ký tự>
+20:37:14 GET 200 [api] metrics.roblox.com /v1/thumbnails/metadata
+    trả: {"logRatio":0.05}
+20:37:14 POST 200 [other] o293668.ingest.us.sentry.io /api/4509158985826304/envelope/?sentry_version=7&sentry_key=24df60727c94bd0aa14ab1269d104a21
+    gửi: {"sent_at":"2026-12-25T13:37:14.135Z","sdk":{"name":"sentry.javascript.browser","version":"10.50.0"},"dsn":"https://24df60727c94bd0aa14ab1269d104a21@o293668.ingest.us.sentry.io/4509158985826304"}
+{"type":"session"}
+{"sid":"1311290f62a2441bb4730daf13d69561","init":true,"started":"2026-12-25T13:37:14.135Z","timestamp":"2026-12-25T13:37:14.135Z","status":"ok","errors":0,"attrs":{"release":"9d71478d88db0d10a106da28e5c8676e7688b0bd","environment":"production","user_agent":"Mozilla/5.0 (Windows NT 10.
+    trả: {}
+20:37:14 POST 200 [other] o293668.ingest.us.sentry.io /api/4509158985826304/envelope/?sentry_version=7&sentry_key=24df60727c94bd0aa14ab1269d104a21
+    gửi: {"sent_at":"2026-12-25T13:37:14.146Z","sdk":{"name":"sentry.javascript.browser","version":"10.50.0"},"dsn":"https://24df60727c94bd0aa14ab1269d104a21@o293668.ingest.us.sentry.io/4509158985826304"}
+{"type":"session"}
+{"sid":"1311290f62a2441bb4730daf13d69561","init":false,"started":"2026-12-25T13:37:14.135Z","timestamp":"2026-12-25T13:37:14.146Z","status":"ok","errors":0,"did":"12291995848","attrs":{"release":"9d71478d88db0d10a106da28e5c8676e7688b0bd","environment":"production","user_agent":"Mozill
+    trả: {}
+20:37:15 GET 200 [api] www.roblox.com /my/settings/json
+    trả: {"ChangeUsernameEnabled":true,"IsAdmin":false,"UserId":12291995848,"Name":"qakm5j24pb","DisplayName":"qakm5j24pb","IsEmailOnFile":false,"IsEmailVerified":false,"IsPhoneFeatureEnabled":true,"RobuxRemainingForUsernameChange":1000,"PreviousUserNames":"","UseSuperSafePrivacyMode":false,"IsAppChatSettingEnabled":true,"IsGameChatSettingEnabled":true,"IsParentalSpendControlsEnabled":true,"IsSetPasswordNotificationEnabled":false,"ChangePasswordRequiresTwoStepVerification":false,"ChangeEmailRequiresTwoSt
+20:37:15 GET 200 [api] apis.roblox.com /access-management/v1/upsell-feature-access?featureName=IsAboveAgeOfMajority
+    trả: {"featureName":"IsAboveAgeOfMajority","access":"Denied","recourse":null,"recourses":null,"v2Recourses":null,"shouldPrompt":true}
+20:37:15 GET 200 [api] apis.roblox.com /guac-v2/v1/bundles/account-settings-ui
+    trả: {"displayBlockListV2":true,"displayCountryList":false,"displayEmailAddress":true,"isPrivateServerPrivacyV2Enabled":true,"displayGroupNotificationsPreferences":true,"displayAccountPIN":true,"displayWhoCanInviteMeToVIPServers":true,"displayAvatarVideoSetting":true,"parentalControlsReactUIEnabled":true,"displayParentalControlTab":true,"displayNotificationStream":true,"displayTwoStepVerification":true,"accountInfoReactUIEnabled":true,"displayNewVoiceConsentModalCopy":true,"displayReactNotificationsT
+20:37:15 GET 200 [api] apis.roblox.com /guac-v2/v1/bundles/account-settings-ui
+    trả: {"displayBlockListV2":true,"displayCountryList":false,"displayEmailAddress":true,"isPrivateServerPrivacyV2Enabled":true,"displayGroupNotificationsPreferences":true,"displayAccountPIN":true,"displayWhoCanInviteMeToVIPServers":true,"displayAvatarVideoSetting":true,"parentalControlsReactUIEnabled":true,"displayParentalControlTab":true,"displayNotificationStream":true,"displayTwoStepVerification":true,"accountInfoReactUIEnabled":true,"displayNewVoiceConsentModalCopy":true,"displayReactNotificationsT
+20:37:15 POST 200 [api] apis.roblox.com /product-experimentation-platform/v1/projects/1/values
+    gửi: {"layers":{"AccountSecurity.SecurityTab":{}}}
+    trả: {"layers":{"AccountSecurity.SecurityTab":{"experimentName":null,"isAudienceSpecified":false,"isAudienceMember":null,"segment":2546,"experimentVariant":"da39a3e","reassignedExperimentVariant":null,"parameters":{"generatedExperimentVariantDistributionVariable":1,"enrollmentType":1,"isSecurityTabRedesignEnabled":true,"isEppEnabled":true},"primaryUnit":"userid","primaryUnitValue":12291995848,"holdoutGroupExperimentName":null}},"projectId":1,"version":30,"publishedAt":1776801734,"userAgent":"Mozilla/
+20:37:15 GET 200 [api] apis.roblox.com /user-settings-api/v1/user-settings/metadata
+    trả: {"isContactImportFeatureEnabled":false,"isDiscoverabilitySettingsEnabled":true,"showDiscoverabilityUpsells":true,"prefillDiscoverabilitySetting":false,"isAccountRestrictionsDoubleWriteEnabled":true,"isPrivateServerJoinRestrictionSettingsEnabled":false,"renderSeventeenPlusSettingChoice":false,"requireVerificationOnSeventeenPlus":false,"hideParentPin":false,"useExtendedParentControlsText":false,"hideEmailAddressChangeField":false,"displayUpdateFriendsAboutMyActivitySetting":true,"displayAdsSetting
+20:37:15 GET 200 [api] apis.roblox.com /user-settings-api/v1/user-settings
+    trả: {"phoneNumberDiscoverability":"Unset","contentAgeRestriction":"ThirteenPlus","privateServerJoinRestriction":"Friends","themeType":"Light","canUploadContacts":null,"whoCanChatWithMe":"AllUsers","whoCanWhisperChatWithMeInExperiences":"NoOne","whoCanChatWithMeInApp":"Friends","whoCanGroupChatWithMeInApp":"AllUsers","whoCanJoinMeInExperiences":"Following","voiceChatOptIn":false,"whoCanSeeMyInventory":"AllUsers","whoCanTradeWithMe":"All","tradeQualityFilter":"None","xboxCrossPlaySetting":{"userId":12
+20:37:15 GET 200 [api] apis.roblox.com /parental-controls-api/v1/parental-controls/get-linked-parents
+    trả: {"parents":[],"canAddParent":true,"eligibleAddParentUpsellVariant":"onDevice","eligibleParentTypesToAdd":["remote","onDevice"]}
+20:37:15 GET 200 [api] apis.roblox.com /realtime-replay-api/v1/config
+    trả: {"namespaces":{"CallV2":{"maxNotifsReplayed":16},"CommunicationChannels":{"maxNotifsReplayed":16},"RealtimeMetrics":{"maxNotifsReplayed":1}}}
+20:37:15 GET 200 [api] apis.roblox.com /age-verification-service/v1/age-verification/undo-age-verification-eligibility
+    trả: false
+20:37:15 GET 200 [api] apis.roblox.com /token-metadata-service/v1/sessions?desiredLimit=25
+    trả: {"sessions":[{"token":"#\"\"$s\"\"-n¢€'*n0.vy?0)r*j¢},!£¡\"£.wyr","location":{"city":"Rotterdam","subdivision":"South Holland","country":"The Netherlands"},"agent":{"type":"App","value":null,"os":"Windows"},"lastAccessedIp":"212.8.252.183","lastAccessedTimestampEpochMilliseconds":"1798205816505","isCurrentSession":true,"parentSessionToken":null,"isCoupInvalid":false,"isTrustedSession":true,"delayLabels":null}],"hasMore":false,"nextCursor":""}
+20:37:15 GET 200 [api] apis.roblox.com /user-settings-api/v2/user-settings/settings-and-options-subset
+    trả: {"whoCanChatWithMeInExperiences":{"currentValue":"NoOne","options":[{"option":{"optionValue":"AllUsers"},"requiredActions":["FacialAgeEstimation"]},{"option":{"optionValue":"NoOne"},"requiredActions":[]}]},"whoCanWhisperChatWithMeInExperiences":{"currentValue":"NoOne","options":[{"option":{"optionValue":"AllUsers"},"requiredActions":["ParentalConsent","Inherited","FacialAgeEstimation"]},{"option":{"optionValue":"NoOne"},"requiredActions":[]}]},"allowCrossAgeGroupStudioCollaboration":{"currentVal
+20:37:15 GET 200 [api] apis.roblox.com /guac-v2/v1/bundles/user-heartbeats
+    trả: {"intervalTimeMs":30000,"isEnabled":true,"rolloutPercentage":100}
+20:37:15 POST 200 [api] apis.roblox.com /product-experimentation-platform/v1/projects/1/values
+    gửi: {"layers":{"AccountManagement.VerifiedParentalConsent.ChildExperience":{}}}
+    trả: {"layers":{"AccountManagement.VerifiedParentalConsent.ChildExperience":{"experimentName":null,"isAudienceSpecified":false,"isAudienceMember":null,"segment":2521,"experimentVariant":"da39a3e","reassignedExperimentVariant":null,"parameters":{},"primaryUnit":"userid","primaryUnitValue":12291995848,"holdoutGroupExperimentName":null}},"projectId":1,"version":19,"publishedAt":1787865122,"userAgent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safar
+20:37:15 GET 200 [api] apis.roblox.com /guac-v2/v1/bundles/account-info-age-verification
+    trả: {"faeAvailable":true,"idvAvailable":false,"vpcForFaeAvailable":false,"undoAgeVerificationAvailable":true,"acceptDownageAvailable":false,"requireIDReverification":false}
+20:37:15 GET 200 [api] auth.roblox.com /v1/palisades-live/is-live
+    trả: false
+20:37:15 GET 200 [api] www.roblox.com /my/settings/json
+    trả: {"ChangeUsernameEnabled":true,"IsAdmin":false,"UserId":12291995848,"Name":"qakm5j24pb","DisplayName":"qakm5j24pb","IsEmailOnFile":false,"IsEmailVerified":false,"IsPhoneFeatureEnabled":true,"RobuxRemainingForUsernameChange":1000,"PreviousUserNames":"","UseSuperSafePrivacyMode":false,"IsAppChatSettingEnabled":true,"IsGameChatSettingEnabled":true,"IsParentalSpendControlsEnabled":true,"IsSetPasswordNotificationEnabled":false,"ChangePasswordRequiresTwoStepVerification":false,"ChangeEmailRequiresTwoSt
+20:37:15 GET 200 [api] apis.roblox.com /user-settings-api/v1/user-settings/settings-and-options
+    trả: {"contentAgeRestriction":{"currentValue":"ThirteenPlus","options":[{"option":{"optionValue":"ThirteenPlus"}},{"option":{"optionValue":"NinePlus"},"requirement":"SelfUpdateSetting"},{"option":{"optionValue":"AllAges"},"requirement":"SelfUpdateSetting"}]},"privateServerJoinRestriction":{"currentValue":"Friends","options":[]},"themeType":{"currentValue":"Light","options":[{"option":{"optionValue":"Light"}},{"option":{"optionValue":"Dark"},"requirement":"SelfUpdateSetting"}]},"phoneNumberDiscoverabi
+20:37:15 POST 403 [api] auth.roblox.com /v1/passkey/ListCredentials
+    gửi: {"all":false}
+    trả: {"code":0,"message":"Token Validation Failed"}
+20:37:15 GET 200 [api] accountinformation.roblox.com /v1/phone
+    trả: {"countryCode":null,"prefix":null,"phone":null,"isVerified":false,"verificationCodeLength":6,"canBypassPasswordForPhoneUpdate":true}
+20:37:15 POST 200 [api] apis.roblox.com /product-experimentation-platform/v1/projects/1/values
+    gửi: {"layers":{"AccountSecurity.SecurityTab":{}}}
+    trả: {"layers":{"AccountSecurity.SecurityTab":{"experimentName":null,"isAudienceSpecified":false,"isAudienceMember":null,"segment":2546,"experimentVariant":"da39a3e","reassignedExperimentVariant":null,"parameters":{"generatedExperimentVariantDistributionVariable":1,"enrollmentType":1,"isSecurityTabRedesignEnabled":true,"isEppEnabled":true},"primaryUnit":"userid","primaryUnitValue":12291995848,"holdoutGroupExperimentName":null}},"projectId":1,"version":30,"publishedAt":1776801734,"userAgent":"Mozilla/
+20:37:15 GET 200 [api] apis.roblox.com /user-settings-api/v1/user-settings
+    trả: {"phoneNumberDiscoverability":"Unset","contentAgeRestriction":"ThirteenPlus","privateServerJoinRestriction":"Friends","themeType":"Light","canUploadContacts":null,"whoCanChatWithMe":"AllUsers","whoCanWhisperChatWithMeInExperiences":"NoOne","whoCanChatWithMeInApp":"Friends","whoCanGroupChatWithMeInApp":"AllUsers","whoCanJoinMeInExperiences":"Following","voiceChatOptIn":false,"whoCanSeeMyInventory":"AllUsers","whoCanTradeWithMe":"All","tradeQualityFilter":"None","xboxCrossPlaySetting":{"userId":12
+20:37:16 GET 200 [api] auth.roblox.com /v1/xbox/connection
+    trả: {"hasConnectedXboxAccount":true,"gamertag":"Raito Nguyen"}
+20:37:16 POST 200 [api] auth.roblox.com /v1/passkey/ListCredentials
+    gửi: {"all":false}
+    trả: {"credentials":[]}
+20:37:16 POST 200 [api] metrics.roblox.com /v1/games/report-event?name=RealtimeDurableReplay_RequestSent
+    trả: {}
+20:37:16 POST 200 [api] metrics.roblox.com /v1/games/report-event?name=RealtimeDurableReplay_ConfigFetchSuccess
+    trả: {}
+20:37:16 POST 403 [api] apis.roblox.com /realtime-replay-api/v1/replay
+    gửi: {"namespaceLastSeenSequenceNumbers":{"CallV2":0,"CommunicationChannels":0,"RealtimeMetrics":0}}
+    trả: {"errors":[{"code":0,"message":"XSRF token invalid"}]}
+
+20:37:16 POST 403 [api] apis.roblox.com /user-heartbeats-api/pulse
+    gửi: {"clientSideTimestampEpochMs":1798205835599,"sessionInfo":{"sessionId":"5ed17df8-948f-4621-aa3b-d046f69cd48f"},"locationInfo":{"websiteLocationInfo":{"url":"https://www.roblox.com/my/account#!/security"}}}
+    trả: {"errors":[{"code":0,"message":"XSRF token invalid"}]}
+
+20:37:16 POST 200 [api] apis.roblox.com /realtime-replay-api/v1/replay
+    gửi: {"namespaceLastSeenSequenceNumbers":{"CallV2":0,"CommunicationChannels":0,"RealtimeMetrics":0}}
+    trả: {"notifications":[],"namespacesWithGap":[],"updatedSequenceNumbers":{}}
+20:37:16 POST 200 [api] apis.roblox.com /user-heartbeats-api/pulse
+    gửi: {"clientSideTimestampEpochMs":1798205835599,"sessionInfo":{"sessionId":"5ed17df8-948f-4621-aa3b-d046f69cd48f"},"locationInfo":{"websiteLocationInfo":{"url":"https://www.roblox.com/my/account#!/security"}}}
+    trả: {"sessionId":"5ed17df8-948f-4621-aa3b-d046f69cd48f","status":200,"message":""}
+20:37:17 POST 200 [api] metrics.roblox.com /v1/games/report-event?name=RealtimeDurableReplay_RequestSuccess
+    trả: {}
+20:37:17 GET 200 [api] apis.roblox.com /rotating-client-service/v1/defer/raven?pathname=%2Fmy%2Faccount
+20:37:17 POST 403 [api] apis.roblox.com /rotating-client-service/v1/register
+    gửi: {"identifier":"94668391-666b-4a1c-ad00-7570f5a678e0","key":"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE79CabwRY1vhiHYptKy3x1DVnTzCY9ZZvf4d29DwTMHni9BxDfzYb5CRwyzdoM8AecrdqMLZMRoXHQYTRI7E+0Q=="}
+    trả: {"errors":[{"code":0,"message":"XSRF token invalid"}]}
+
+20:37:17 GET 200 [api] twostepverification.roblox.com /v1/metadata
+    trả: {"twoStepVerificationEnabled":true,"authenticatorQrCodeSize":"420x420","emailCodeLength":6,"authenticatorCodeLength":6,"authenticatorHelpSiteAddress":"https://en.help.roblox.com/hc/articles/212459863","isPasswordRequiredForEnablingAuthenticator":false,"isPasswordRequiredForEnablingEmailTwoStepVerification":false,"isUsingTwoStepWebviewComponent":true,"isTwoStepEnabledRequiredForEmailPasswordRequirement":true,"isTwoStepEnabledRequiredForAuthenticatorPasswordRequirement":false,"isSingleMethodEnforc
+20:37:17 POST 200 [api] apis.roblox.com /rotating-client-service/v1/register
+    gửi: {"identifier":"94668391-666b-4a1c-ad00-7570f5a678e0","key":"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE79CabwRY1vhiHYptKy3x1DVnTzCY9ZZvf4d29DwTMHni9BxDfzYb5CRwyzdoM8AecrdqMLZMRoXHQYTRI7E+0Q=="}
+    trả: {"robloxApiKeyBase64":"LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFdTBFb2RUaFVsUEF5YjAwcUhhK3REb3FkRmpPMAo4S0JlZUxaT3E5VlJ3Q0xyNUxySzdkQlRabmtaVGtVUkY4NWVVNVgwaVQyOEViOVMxdnFSaVpBYnlnPT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0t","robloxSignature":"Ew7GdKOxBa1FYYA/Jk3GCSu5Fuvm1asOaNGpSGhjhWb1cQen1xJlN5XDyFZ5CjfAQOWhpPo5ynCdPIaW4zTh8A=="}
+20:37:18 GET 200 [other] js.stripe.com /v3/m-outer-0edadf75b42c6ef7240c043f3272f3f9.html
+20:37:18 GET 200 [api] twostepverification.roblox.com /v1/users/12291995848/configuration
+    trả: {"primaryMediaType":null,"methods":[]}
+20:37:19 GET 200 [api] twostepverification.roblox.com /v1/users/12291995848/recovery-codes
+    trả: {"activeCount":0,"created":null}
+20:37:19 GET 200 [other] m.stripe.network /inner.html
+20:37:21 POST 200 [other] m.stripe.com /6
+    gửi: JTdCJTIydjIlMjIlM0ExJTJDJTIyaWQlMjIlM0ElMjIyYTMxZjJiZWU1NzI4YWUzODNhZGUwNDAyNTQwNjM0YSUyMiUyQyUyMnQlMjIlM0E5OC41JTJDJTIydGFnJTIyJTNBJTIyJTI0bnBtX3BhY2thZ2VfdmVyc2lvbiUyMiUyQyUyMnNyYyUyMiUzQSUyMmpzJTIyJTJDJTIyYSUyMiUzQSU3QiUyMmElMjIlM0ElN0IlMjJ2JTIyJTNBJTIydHJ1ZSUyMiUyQyUyMnQlMjIlM0EwLjElN0QlMkMlMjJiJTIyJTNBJTdCJTIydiUyMiUzQSUyMmZhbHNlJTIyJTJDJTIydCUyMiUzQTAlN0QlMkMlMjJjJTIyJTNBJTdCJTIydiUyMiUzQSUyMmVuLVVTJTJDZW4lMjIlMkMlMjJ0JTIyJTNBMCU3RCUyQyUyMmQlMjIlM0ElN0IlMjJ2JTIyJTNBJTIyV2luMzIlMjIlMkMlMjJ0
+    trả: {"muid":"88802b12-2090-4d13-9231-809bdf60463ab3e1c9","guid":"53fb11f4-41eb-4d99-947f-7c896f9a3749db8850","sid":"1db411a4-003e-49ac-bf62-7e872a5a35055d30cb"}
+20:37:22 POST 200 [other] m.stripe.com /6
+    gửi: JTdCJTIybXVpZCUyMiUzQSUyMjg4ODAyYjEyLTIwOTAtNGQxMy05MjMxLTgwOWJkZjYwNDYzYWIzZTFjOSUyMiUyQyUyMnNpZCUyMiUzQSUyMjFkYjQxMWE0LTAwM2UtNDlhYy1iZjYyLTdlODcyYTVhMzUwNTVkMzBjYiUyMiUyQyUyMnVybCUyMiUzQSUyMmh0dHBzJTNBJTJGJTJGWF92V09wWVF3MnlpbVB6YTJsZGlsc3NaMVZnbEFoNlYzaHhrVFRja20xNC4yRXFSM3VteHRTTlluajdtTWMwdGVHT2wzN1dIbDVGYW1EZ1dCUXZFejRzLmcydTktaHFadkdJcVlKY1BsUGZ3SkFmLXYzUmd5S194MU5wcHpBbEExMk0lMkZWOUNEZXM4ekgwRExxd09EN01TcWRNYS0zRnBHbS1oRkRnNXVOSW1KMTdVJTJGckw1bF9Idmdpc25vTGl3TmdCTVBJZENKQ2tmS1dDWU9TMC0z
+    trả: {"muid":"88802b12-2090-4d13-9231-809bdf60463ab3e1c9","guid":"00969d07-c684-44d0-bf65-6b639666d514aff12d","sid":"1db411a4-003e-49ac-bf62-7e872a5a35055d30cb"}
+20:37:25 POST 200 [api] auth.roblox.com /v1/logoutfromallsessionsandreauthenticate
+    gửi: {"secureAuthenticationIntent":null}
+    trả: {}
+20:37:27 COOKIE 200 [api] ReqScope Tài khoản MỚI qakm5j24pb (id 12291995848) → ghi vào cookies.txt
+    trả: <ẩn 1219 ký tự>
+20:38:02 COOKIE 0 [other] ReqScope Có .ROBLOSECURITY nhưng API chưa xác thực (đang tạo dở?)
+    trả: <ẩn 1219 ký tự>
+20:38:07 POST 403 [api] apis.roblox.com /v2/captcha
+    gửi: {"challenge_id":"us-central-a36f6fb0-6333-403b-b888-ff09c037dc3b"}
+    trả: {"errors":[{"code":0,"message":"XSRF token invalid"}]}
+
+20:38:08 POST 403 [api] apis.roblox.com /v2/captcha
+    gửi: {"challenge_id":"us-central-a36f6fb0-6333-403b-b888-ff09c037dc3b"}
+    trả: {"appId":"PXbf8PROpW","jsClientSrc":"https://client.perimeterx.net/PXbf8PROpW/main.min.js","firstPartyEnabled":false,"vid":"740b33a1-f09a-11f1-b9c7-06a106b0b39d","uuid":"6a7bbe40-0068-11f2-85f3-bff1fb414061","hostUrl":"https://collector-PXbf8PROpW.perimeterx.net","blockScript":"https://captcha.px-cdn.net/PXbf8PROpW/captcha.js?a=c&u=6a7bbe40-0068-11f2-85f3-bff1fb414061&v=740b33a1-f09a-11f1-b9c7-06a106b0b39d&m=0&b=aHR0cHM6Ly9hcGlzLnJvYmxveC5jb20vdjIvY2FwdGNoYQ==&h=UE9TVA==","customLogo":"","altBlo

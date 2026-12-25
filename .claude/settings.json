@@ -33,7 +33,12 @@
       "Bash(cmd //c build_exe.bat)",
       "PowerShell(& cmd.exe /c 'd:\\\\Project\\\\Roblox\\\\build_exe.bat' 2>&1 | Select-Object -Last 20)",
       "PowerShell($f = Get-ChildItem \"$env:LOCALAPPDATA\\\\RobloxPCGDK\\\\logs\" -File | Sort-Object LastWriteTime -Descending | Select-Object -First 4; $f | Select-Object Name,Length,LastWriteTime | Format-Table -AutoSize)",
-      "PowerShell(\"env hiện tại: [\" + [Environment]::GetEnvironmentVariable\\('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','User'\\) + \"]\"; \"process env: [\" + $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS + \"]\"; try { $r=\\(Invoke-WebRequest http://127.0.0.1:9222/json/version -UseBasicParsing -TimeoutSec 2\\).Content; \"port 9222 ĐANG MỞ: $r\" } catch { \"port 9222: đóng \\(tốt\\)\" })"
+      "PowerShell(\"env hiện tại: [\" + [Environment]::GetEnvironmentVariable\\('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','User'\\) + \"]\"; \"process env: [\" + $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS + \"]\"; try { $r=\\(Invoke-WebRequest http://127.0.0.1:9222/json/version -UseBasicParsing -TimeoutSec 2\\).Content; \"port 9222 ĐANG MỞ: $r\" } catch { \"port 9222: đóng \\(tốt\\)\" })",
+      "PowerShell(\"env debug: [\" + [Environment]::GetEnvironmentVariable\\('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','User'\\) + \"]\"; $p = Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -match 'roblox_netlog' }; if \\($p\\) { \"netlog ĐANG chạy PID $\\($p.ProcessId\\)\" } else { \"netlog: KHÔNG chạy\" }; try { Invoke-WebRequest http://127.0.0.1:9222/json/version -UseBasicParsing -TimeoutSec 2 | Out-Null; \"port 9222: mở\" } catch { \"port 9222: đóng\" })",
+      "Bash(git mv *)",
+      "Bash(mv reqscope.bat devtools/reqscope.bat)",
+      "Bash(mv reqscope.py devtools/reqscope.py)",
+      "Bash(mv roblox_netlog.py devtools/roblox_netlog.py)"
     ]
   }
 }

@@ -168,7 +168,8 @@ V2_FLOW = DEFAULT_FLOW[:8] + [
 
 # Kịch bản v3: chạy trên bản Microsoft Store như kịch bản gốc nhưng không lấy cookie. Tạo
 # xong (qua check human) thì tắt popup quảng cáo, rồi đăng xuất mọi phiên khác ngay trong app
-# (More -> Settings -> Security -> Log Out of All Other Sessions), tắt hẳn Roblox và mở lại.
+# (More -> Settings -> Security -> Log Out of All Other Sessions), rồi đăng xuất trong app
+# (More -> Log Out) để về trang Create Account, KHÔNG tắt game.
 V3_FLOW = DEFAULT_FLOW[:2] + [
     ("year", "2020", "2012", "only_year"),  # tháng/ngày có sẵn: chỉ chọn năm, không dò "----"
 ] + DEFAULT_FLOW[3:8] + [
@@ -184,12 +185,11 @@ V3_FLOW = DEFAULT_FLOW[:2] + [
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),                                # popup "Are you sure?"
     ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
-    # kill thẳng Roblox (kể cả tiến trình con), KHÔNG đóng cửa sổ: đóng cửa sổ thì Roblox chạy
-    # ngầm ở khay, kill bản đó xong mở lại bị "already running" (0x800705b4) mấy lần liền.
-    # Nếu vẫn gặp lỗi đó thì bước mở lại tự tắt hộp lỗi và mở lại tiếp.
-    ("close_roblox", "kill"),
-    ("roblox",),                                          # mở lại Roblox
-    ("wait", "Create Account", "90"),
+    # đóng trang Security (X) -> More -> lăn xuống cuối -> Log Out -> Log Out (popup).
+    # Không tắt game: tắt rồi mở lại thì Gaming Services giữ phiên ~30 giây ("already running").
+    # Bước nào không được thì mới tắt hẳn Roblox rồi mở lại.
+    ("sign_out_store",),
+    ("wait", "Create Account", "30"),
 ]
 
 # Bản Roblox đang làm việc: "store" (Microsoft Store / GDK) hoặc "player" (Roblox Player từ web).
@@ -854,6 +854,109 @@ def dismiss_home_popups(timeout=30, log=print, dry_run=False, state=None, max_po
         dismissed += 1
     log(f"Đã tắt {dismissed} popup." if dismissed else "Không có popup nào cần tắt.")
     return True
+
+
+# Màn hình đã đăng xuất (trang tạo tài khoản).
+STORE_SIGNED_OUT = "Create Account|=Log In"
+# Chữ chỉ có ở trang More (lưới ô) khi đã lăn xuống cuối: nút "Log Out" nằm ngay trên "Exit".
+STORE_MORE_BOTTOM = "=Exit"
+
+
+def sign_out_store(log=print, dry_run=False, state=None):
+    """Đăng xuất ngay trong app bản Microsoft Store (không tắt game), đang ở trang Security
+    (web) sau bước "Log Out of All Other Sessions":
+      1) bấm dấu X góc trên-trái đóng trang Security,
+      2) bấm "More" ở thanh bên trái,
+      3) lăn trang More xuống cuối (tới nút "Log Out" / "Exit"),
+      4) bấm "Log Out",
+      5) popup "Are you sure you want to log out?": bấm "Log Out" cạnh nút "Cancel",
+      6) chờ về trang Create Account.
+    Bước nào không được thì tắt hẳn Roblox rồi mở lại (cách cũ) để vẫn về được trang Create
+    Account. Trả về True nếu đã về trang tạo tài khoản."""
+    state = state if state is not None else {}
+    if dry_run:
+        return True
+    hwnd = _target_window(state)
+    if not hwnd:
+        log("Đăng xuất: không thấy cửa sổ Roblox.")
+        return False
+
+    def screen():
+        try:
+            img = capture_window(hwnd)
+            return img, read_lines(img)
+        except RuntimeError:
+            return None, []
+
+    def click_at(x, y, what):
+        log(f"Đăng xuất: bấm {what} tại ({x}, {y}).")
+        move_mouse_to(hwnd, x, y)
+        _sleep(0.3)
+        click_foreground(hwnd, x, y)
+        wait_screen_stable(hwnd, quiet=0.8, timeout=5)
+
+    def fallback(why):
+        log(f"Đăng xuất: {why} -> tắt hẳn Roblox rồi mở lại.")
+        img, _ = screen()
+        if img is not None:
+            save_debug(img, "signout", log)
+        if not close_roblox(log, settle=0, graceful=False):
+            return False
+        state.pop("window", None)
+        return bool(open_roblox_and_wait(log))
+
+    # 1) Đóng trang web Security: dấu X góc trên-trái, cùng hàng với tiêu đề "Security".
+    img, lines = screen()
+    title = None
+    for t, box in lines:
+        if t.strip() == "Security" and img is not None and box[0] > img.width * 0.3:
+            if title is None or box[1] < title[1]:
+                title = box  # tiêu đề ở giữa trên cùng, không phải mục "Security" ở cột trái
+    if title:
+        click_at(22, int(title[1] + title[3] / 2) - 4, "dấu X đóng trang Security")
+    else:
+        log("Đăng xuất: không thấy tiêu đề trang Security (có thể đã đóng), bấm More luôn.")
+
+    # 2) Bấm "More" ở thanh bên trái.
+    if not ocr_find_and_click("=More", 10, "foreground", log, False, state, retries=2):
+        return fallback("không bấm được 'More'")
+
+    # 3) Lăn trang More xuống cuối: chuột ở giữa cửa sổ, lăn tới khi thấy nút "Exit".
+    if not ocr_scroll_to("", STORE_MORE_BOTTOM, 10, log, False, state, max_scrolls=15,
+                         direction="down", notches=4):
+        return fallback("lăn trang More mà không thấy nút Log Out / Exit")
+    wait_screen_stable(hwnd, quiet=0.6, timeout=3)
+
+    # 4) Bấm nút "Log Out" (ngay trên "Exit").
+    img, lines = screen()
+    pos = find_text(lines, "=Log Out")
+    if not pos:
+        return fallback("không thấy nút 'Log Out' trên trang More")
+    click_at(pos[0], pos[1], "'Log Out'")
+
+    # 5) Popup xác nhận: nút "Log Out" cùng hàng với "Cancel" (KHÔNG lấy tiêu đề popup hay nút
+    #    "Log Out" mờ phía sau lớp phủ).
+    if not wait_for_any(["=Cancel"], 6, lambda *_: None, state):
+        return fallback("bấm 'Log Out' mà không hiện popup xác nhận")
+    img, lines = screen()
+    cancel = find_text_box(lines, "=Cancel")
+    btn = None
+    if cancel:
+        cy = cancel[1] + cancel[3] / 2
+        for t, box in lines:
+            if t.strip().lower() == "log out" and box[0] > cancel[0] \
+                    and abs(box[1] + box[3] / 2 - cy) < 30:
+                btn = (int(box[0] + box[2] / 2), int(box[1] + box[3] / 2))
+                break
+    if not btn:
+        return fallback("không thấy nút 'Log Out' trong popup xác nhận")
+    click_at(btn[0], btn[1], "'Log Out' trong popup")
+
+    # 6) Chờ về trang tạo tài khoản.
+    if wait_for_any(STORE_SIGNED_OUT.split("|"), 20, lambda *_: None, state):
+        log("Đã đăng xuất, về trang Create Account (không phải tắt game).")
+        return True
+    return fallback("đăng xuất rồi mà chưa thấy trang Create Account")
 
 
 def click_menu_button(timeout=30, log=print, dry_run=False, state=None, tries=4):
@@ -3099,6 +3202,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             ok = click_menu_button(timeout, log, dry_run, state)
         elif step[0] == "dismiss_popups":
             ok = dismiss_home_popups(timeout, log, dry_run, state)
+        elif step[0] == "sign_out_store":
+            ok = sign_out_store(log, dry_run, state)
         elif step[0] == "click_once":
             # Bấm 1 lần rồi đi tiếp, không bấm lại kể cả khi màn hình chưa đổi ngay.
             _, _, pos = wait_for_text(step[1], timeout, log, state)

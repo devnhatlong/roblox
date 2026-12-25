@@ -15,6 +15,8 @@ settings.ini
 
 accounts_cookies.txt
 accounts_bypass_cookies.txt
+# log + cookie bắt được từ ReqScope/netlog (CHỨA COOKIE THẬT - tuyệt đối không đẩy lên git)
+netlog/
 # mọi file danh sách tài khoản / tên đã dùng
 accounts*.txt
 names_used.txt

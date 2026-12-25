@@ -72,7 +72,7 @@ STEP_NAMES = {
     "click_rightmost": "Bấm biểu tượng", "roblox": "Về Roblox", "click_back": "Bấm xác nhận",
     "close_roblox": "Tắt Roblox", "wait": "Chờ", "close_tab": "Đóng web",
     "click_once": "Bấm 1 lần", "wait_gone": "Chờ tắt",
-    "click_if": "Bấm nếu có", "click_menu": "Bấm menu ☰",
+    "click_if": "Bấm nếu có", "click_menu": "Bấm menu ☰", "dismiss_popups": "Tắt popup",
 "dismiss_cookie": "Tắt thanh cookie",
     "get_cookie_logout": "Lấy cookie, Bypass FR và đăng xuất phiên khác",
 }
@@ -842,8 +842,8 @@ class MainWindow(QMainWindow):
                                   "nên không cần BoneVN API key.")
         self.script_v3 = QCheckBox("Kịch bản v3 (Microsoft Store, không lấy cookie)")
         self.script_v3.setToolTip("Chạy trên bản Microsoft Store như kịch bản gốc nhưng không lấy "
-                                  "cookie (không cần BoneVN API key). Hiện dừng sau bước chờ "
-                                  "tạo xong / check human.")
+                                  "cookie (không cần BoneVN API key). Tạo xong thì đăng xuất mọi "
+                                  "phiên khác trong Settings → Security, tắt và mở lại Roblox.")
         # Mỗi lúc chỉ một kịch bản: nếu cấu hình cũ bật cả hai thì giữ v2.
         self.script_v2.setChecked(bonevn_config.get("ScriptV2") == "1")
         self.script_v3.setChecked(bonevn_config.get("ScriptV3") == "1"

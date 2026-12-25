@@ -166,9 +166,26 @@ V2_FLOW = DEFAULT_FLOW[:8] + [
     ("wait", "Create Account", "90"),
 ]
 
-# Kịch bản v3: chạy trên bản Microsoft Store như kịch bản gốc nhưng không lấy cookie. Tạm thời
-# dừng ngay sau bước chờ tạo xong (qua check human); các bước sau sẽ bổ sung sau.
-V3_FLOW = DEFAULT_FLOW[:8]
+# Kịch bản v3: chạy trên bản Microsoft Store như kịch bản gốc nhưng không lấy cookie. Tạo
+# xong (qua check human) thì tắt popup quảng cáo, rồi đăng xuất mọi phiên khác ngay trong app
+# (More -> Settings -> Security -> Log Out of All Other Sessions), tắt hẳn Roblox và mở lại.
+V3_FLOW = DEFAULT_FLOW[:8] + [
+    ("dismiss_popups",),   # tắt popup quảng cáo (Dismiss / Not now / dấu X / bấm ra ngoài)
+    ("click", "=More"),    # mục "More" ở thanh bên trái
+    # để chuột tại ô Marketplace, lăn xuống mỗi lượt 4 nấc tới khi thấy ô Settings
+    ("scroll", "=Marketplace", "=Settings", "down", "4"),
+    ("click", "=Settings"),
+    ("click", "=Security"),
+    # trang Security (web) mở ra: chờ nội dung tải xong
+    ("wait", "Enhanced protection|Two-step verification", "60"),
+    ("scroll", "Enhanced protection", "Log Out of All Other Sessions", "down", "4"),
+    ("click", "Log Out of All Other Sessions"),
+    ("click", "=Log Out"),                                # popup "Are you sure?"
+    ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
+    ("close_roblox",),
+    ("roblox",),                                          # mở lại Roblox
+    ("wait", "Create Account", "90"),
+]
 
 # Bản Roblox đang làm việc: "store" (Microsoft Store / GDK) hoặc "player" (Roblox Player từ web).
 # Quyết định bản nào được mở, tìm cửa sổ và tắt.
@@ -741,6 +758,37 @@ def _dismiss_home_popup(img, lines, log, state):
         wait_screen_stable(hwnd, quiet=1.0, timeout=6)
         _sleep(0.5)
     return done
+
+
+HOME_POPUP_ANY = HOME_POPUP_BUTTONS + HOME_POPUP_TITLES + HOME_POPUP_MAIN_BUTTONS
+
+
+def dismiss_home_popups(timeout=30, log=print, dry_run=False, state=None, max_popups=6):
+    """Tắt lần lượt các popup quảng cáo đè lên màn hình Home (cùng logic với bước click_menu):
+    chờ popup hiện ra (hay hiện trễ vài giây), tắt, rồi chờ xem có popup kế tiếp không.
+    Không thấy popup nào nữa thì xong. Luôn trả về True (không có popup cũng không phải lỗi)."""
+    state = state if state is not None else {}
+    if dry_run:
+        return True
+    deadline = _now() + timeout
+    dismissed = 0
+    while _now() < deadline and dismissed < max_popups:
+        CONTROL.check()
+        if not wait_for_any(HOME_POPUP_ANY, HOME_POPUP_WAIT, lambda *_: None, state):
+            break
+        hwnd = _target_window(state)
+        if not hwnd:
+            break
+        try:
+            img = capture_window(hwnd)
+            lines = read_lines(img)
+        except RuntimeError:
+            break
+        if not _dismiss_home_popup(img, lines, log, state):
+            break  # chỉ là thẻ trên Home có chữ giống (không có lớp phủ tối): không phải popup
+        dismissed += 1
+    log(f"Đã tắt {dismissed} popup." if dismissed else "Không có popup nào cần tắt.")
+    return True
 
 
 def click_menu_button(timeout=30, log=print, dry_run=False, state=None, tries=4):
@@ -2919,6 +2967,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             ok = bool(hwnd) or dry_run
         elif step[0] == "click_menu":
             ok = click_menu_button(timeout, log, dry_run, state)
+        elif step[0] == "dismiss_popups":
+            ok = dismiss_home_popups(timeout, log, dry_run, state)
         elif step[0] == "click_once":
             # Bấm 1 lần rồi đi tiếp, không bấm lại kể cả khi màn hình chưa đổi ngay.
             _, _, pos = wait_for_text(step[1], timeout, log, state)

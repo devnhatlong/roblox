@@ -132,10 +132,30 @@ Các `event_type` quan sát được, theo thứ tự:
 
 Gọi khi bấm **Log Out** trong app (More → Log Out). Ngắt liên kết Xbox, sau đó app `restartLuaApp` và về trang Create Account. Quan sát thấy Set-Cookie (đổi cookie theo dõi) kèm theo.
 
-### Đăng xuất mọi phiên khác (Settings → Security → "Log Out of All Other Sessions") **[Chưa bắt]**
+### `POST https://auth.roblox.com/v1/logoutfromallsessionsandreauthenticate` **[Bắt đủ]**
 
-Chưa ghi được request này (nút nằm trong WebView trang Security, chưa rơi vào cửa sổ bắt log). Endpoint chuẩn của Roblox web là:
-`POST https://auth.roblox.com/v2/logout-all-sessions-and-reauthenticate` — **cần xác minh lại bằng netlog** khi mở đúng trang Security.
+Đăng xuất mọi phiên khác (Settings → Security → "Log Out of All Other Sessions"). Bắt được bằng ReqScope ngày 25/12 trên tài khoản đã tạo (cổng debug bật *sau* khi tạo nên không ảnh hưởng captcha).
+
+- **Header:**
+  - `Cookie: .ROBLOSECURITY=<cookie>`
+  - `x-csrf-token: <token>` (lấy qua handshake CSRF ở mục 1)
+  - `content-type: application/json;charset=UTF-8`
+- **Body gửi:**
+  ```json
+  {"secureAuthenticationIntent": null}
+  ```
+- **Response:** `200` — body rỗng `{}`. Đăng xuất thành công, **không cần captcha** (tài khoản vừa tạo, chưa bật 2SV).
+
+> Gọi được **chỉ bằng cookie + csrf**, không cần trình duyệt/OCR. Thay thế cho chuỗi click Settings → Security → Log Out.
+> Lưu ý: tên endpoint có đuôi `andreauthenticate` — với tài khoản **đã bật 2SV**, Roblox có thể trả 403 kèm challenge, lúc đó `secureAuthenticationIntent` phải điền token re-auth. Tài khoản bulk mới tạo thì trả 200 thẳng.
+
+### `POST https://apis.roblox.com/v2/captcha` **[Bắt đủ — không hữu ích để gọi]**
+
+Endpoint này **không phải** để "gọi cho nhanh"; nó là bước server trả về **cấu hình PerimeterX** cho trang để tải script chống bot.
+
+- **Body gửi:** `{"challenge_id": "us-central-<uuid>"}`
+- **Response (403):** `{"appId":"PXbf8PROpW","jsClientSrc":"https://client.perimeterx.net/PXbf8PROpW/main.min.js","firstPartyEnabled":false,"vid":"...","uuid":"...","hostUrl":"https://collector-PXbf8PROpW.perimeterx.net","blockScript":"https://captcha.px-cdn.net/...","altBlockScript":"https://captcha.px-cloud.net/..."}`
+- Gọi thẳng chỉ nhận lại config bot-detection — **không sinh token, không bỏ qua được gì**. Các mã 403 `/v2/captcha` lúc 21:23 trong log là **signup đang rớt captcha vì cổng debug bật** (đúng lại kết luận: debug làm rớt check human).
 
 ---
 
@@ -181,6 +201,6 @@ Dùng để kiểm tra một cookie `.ROBLOSECURITY` thuộc tài khoản nào.
    - metrics: challengeDisplayed → challengeCompleted     [webview]
 4. POST /v2/signup/linked (kèm redemptionToken) → 200     [native]
    → Set-Cookie .ROBLOSECURITY, rbxuid mới
-5. (đăng xuất) Settings → Security → Log Out of All Other Sessions  [webview, chưa bắt]
+5. (đăng xuất) POST /v1/logoutfromallsessionsandreauthenticate → 200  [API, cookie+csrf]
 6. More → Log Out → xbox-live/disconnect → về Create Account       [native]
 ```

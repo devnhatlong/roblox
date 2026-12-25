@@ -170,9 +170,9 @@ V2_FLOW = DEFAULT_FLOW[:8] + [
 # xong (qua check human) thì tắt popup quảng cáo, rồi đăng xuất mọi phiên khác ngay trong app
 # (More -> Settings -> Security -> Log Out of All Other Sessions), rồi đăng xuất trong app
 # (More -> Log Out) để về trang Create Account, KHÔNG tắt game.
-V3_FLOW = DEFAULT_FLOW[:2] + [
-    ("year", "2020", "2012", "only_year"),  # tháng/ngày có sẵn: chỉ chọn năm, không dò "----"
-] + DEFAULT_FLOW[3:8] + [
+# Bước chọn năm giống kịch bản gốc: vẫn có lúc hộp ngày sinh mở ra trống ("----  --  ----"),
+# nên phải dò cột trống và lăn từng cột trước khi chọn năm.
+V3_FLOW = DEFAULT_FLOW[:8] + [
     ("dismiss_popups",),   # tắt popup quảng cáo (Dismiss / Not now / dấu X / bấm ra ngoài)
     ("click", "=More"),    # mục "More" ở thanh bên trái
     # để chuột tại ô Marketplace, lăn xuống mỗi lượt 4 nấc tới khi thấy ô Settings
@@ -1863,7 +1863,9 @@ def fill_empty_birthday(timeout=30, log=print, state=None, max_notches=6):
             for _ in range(max_notches):
                 CONTROL.check()
                 _send_wheel(direction)
-                _sleep(0.5)
+                _sleep(0.3)
+                # Bánh xe còn trôi sau khi lăn: chờ đứng yên rồi mới đọc.
+                wait_screen_stable(hwnd, quiet=0.4, timeout=3)
                 if _birthday_col_has_value(capture_window(hwnd), picker, col):
                     done = True
                     break
@@ -1874,7 +1876,23 @@ def fill_empty_birthday(timeout=30, log=print, state=None, max_notches=6):
             log(f"Cột {name}: lăn cả hai chiều mà vẫn trống.")
             save_debug(capture_window(hwnd), f"birthday-{col}", log)
             return False
-    return picker["cols"]["year"], y_sel
+    # Lấy đúng vị trí chữ năm ở hàng đang chọn (đọc sau khi bánh xe đứng yên), thay vì
+    # chỉ đoán theo giữa 2 đường kẻ.
+    wait_screen_stable(hwnd, quiet=0.5, timeout=3)
+    x_year = picker["cols"]["year"]
+    best = None
+    for text, (left, t, w, h) in read_lines(capture_window(hwnd)):
+        if not re.fullmatch(r"(?:19|20)\d{2}", text.strip()):
+            continue
+        cx, cy = left + w / 2, t + h / 2
+        if abs(cx - x_year) <= 90 and top - 5 <= cy <= bottom + 5:
+            if best is None or abs(cy - y_sel) < abs(best[1] - y_sel):
+                best = (int(cx), int(cy))
+    return best or (x_year, y_sel)
+
+
+# Chọn năm: lăn tối đa bấy nhiêu nấc một lượt rồi mới đọc lại năm.
+MAX_YEAR_JUMP = 12
 
 
 def ocr_select_birth_year(anchor, target, timeout=30, log=print, dry_run=False,
@@ -1897,10 +1915,19 @@ def ocr_select_birth_year(anchor, target, timeout=30, log=print, dry_run=False,
     year_x, year_y = pos
     goal = int(target)
 
-    def read_selected(image):
-        return _year_at_selection(read_lines(image), year_x, year_y)
+    def read_selected(image=None):
+        # image=None: chờ bánh xe đứng yên rồi chụp; đọc hụt (đang trôi) thì thử lại vài lần.
+        for attempt in range(3):
+            if image is None or attempt:
+                wait_screen_stable(hwnd, quiet=0.3, timeout=3)
+                image = capture_window(hwnd)
+            value = _year_at_selection(read_lines(image), year_x, year_y)
+            if value is not None:
+                return value
+            _sleep(0.3)
+        return None
 
-    current = read_selected(img)
+    current = read_selected(None if at else img)
     if current is None:
         log("Không đọc được năm đang chọn ở hàng giữa.")
         return False
@@ -1909,31 +1936,55 @@ def ocr_select_birth_year(anchor, target, timeout=30, log=print, dry_run=False,
     if current == goal:
         return True
 
-    direction = 1  # thử lăn lên một nấc rồi đo năm mới
+    # Lăn nhiều nấc một lượt cho nhanh: `rate` = số năm thay đổi khi lăn lên 1 nấc. Danh sách
+    # năm xếp giảm dần ("----", 2021, 2020, ...) nên đoán lăn lên là năm tăng 1 (lăn xuống là
+    # năm giảm); sau mỗi lượt đo lại `rate` từ năm thực tế để lượt sau tính đúng số nấc còn thiếu.
+    rate = 1.0
     no_change = 0
-    for _ in range(max_scrolls):
+    misses = 0
+    sent = 0
+    while sent < max_scrolls:
         CONTROL.check()
+        k = round((goal - current) / rate)
+        k = max(-MAX_YEAR_JUMP, min(MAX_YEAR_JUMP, k)) or (1 if goal > current else -1)
         previous = current
-        _send_wheel(direction)
-        _sleep(0.4)
-        current = read_selected(capture_window(hwnd))
+        for n in range(abs(k)):
+            _send_wheel(1 if k > 0 else -1)
+            if n < abs(k) - 1:
+                _sleep(0.03)
+        sent += abs(k)
+        _sleep(0.2)
+        current = read_selected()
         if current is None:
-            log("Không đọc được năm sau khi lăn; dừng để tránh chọn sai ngày sinh.")
-            return False
+            # Lăn quá đầu danh sách về "----": lăn ngược lại 1 nấc rồi đo tiếp.
+            misses += 1
+            if misses >= 2:
+                log("Không đọc được năm sau khi lăn; dừng để tránh chọn sai ngày sinh.")
+                return False
+            log("Hàng đang chọn về '----' (lăn quá đầu danh sách): lăn ngược lại.")
+            _send_wheel(-1 if k > 0 else 1)
+            sent += 1
+            _sleep(0.2)
+            current = read_selected()
+            if current is None:
+                log("Không đọc được năm sau khi lăn; dừng để tránh chọn sai ngày sinh.")
+                return False
+            continue
+        misses = 0
         if current == goal:
             log(f"Đã chọn đúng năm {goal} ở hàng giữa.")
             return True
         if current == previous:
+            # Không nhúc nhích (đang ở cuối danh sách hoặc đoán sai chiều): đổi chiều.
             no_change += 1
             if no_change >= 2:
                 log("Lăn cả hai chiều nhưng năm không thay đổi.")
                 return False
-            direction = -direction
+            rate = -rate
             continue
         no_change = 0
-        if abs(current - goal) >= abs(previous - goal):
-            direction = -direction
-        log(f"Năm đang chọn: {current}; lăn {'lên' if direction > 0 else 'xuống'} tiếp.")
+        rate = (current - previous) / k
+        log(f"Năm đang chọn: {current} (lăn {abs(k)} nấc {'lên' if k > 0 else 'xuống'}).")
     log(f"Đã lăn {max_scrolls} nấc mà chưa chọn được năm {goal}.")
     return False
 
@@ -3027,8 +3078,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
         if step[0] == "year":
             # Hộp ngày sinh mở ra với cột trống ("----"): lăn chọn từng cột trước, rồi chọn
             # năm tại hàng đang chọn (không có chữ mốc năm như thường lệ).
-            # ("year", mốc, năm, "only_year"): tháng/ngày luôn có sẵn (bản Microsoft Store):
-            # bỏ qua bước dò cột trống cho nhanh, chỉ chọn năm.
+            # ("year", mốc, năm, "only_year"): bỏ qua bước dò cột trống, chỉ chọn năm (chỉ
+            # dùng khi chắc chắn tháng/ngày có sẵn; hiện không kịch bản nào dùng).
             only_year = len(step) > 3 and step[3] == "only_year"
             at = None if dry_run or only_year else fill_empty_birthday(timeout, log, state)
             if at is False:

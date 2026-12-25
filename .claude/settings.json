@@ -38,7 +38,9 @@
       "Bash(git mv *)",
       "Bash(mv reqscope.bat devtools/reqscope.bat)",
       "Bash(mv reqscope.py devtools/reqscope.py)",
-      "Bash(mv roblox_netlog.py devtools/roblox_netlog.py)"
+      "Bash(mv roblox_netlog.py devtools/roblox_netlog.py)",
+      "PowerShell(python -c \"import ocr_click as c; print\\(c.V3_FLOW[:9]\\)\")",
+      "PowerShell(python -c \"import ocr_click\"; if \\($?\\) { \"ok\" })"
     ]
   }
 }

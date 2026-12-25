@@ -204,3 +204,29 @@ Dùng để kiểm tra một cookie `.ROBLOSECURITY` thuộc tài khoản nào.
 5. (đăng xuất) POST /v1/logoutfromallsessionsandreauthenticate → 200  [API, cookie+csrf]
 6. More → Log Out → xbox-live/disconnect → về Create Account       [native]
 ```
+
+---
+
+## Lấy cookie `.ROBLOSECURITY` ngay trên máy (không cần cổng debug, không cần BoneVN)
+
+Bản **Microsoft Store (GDK)** chạy `RobloxPlayerBeta.exe` trong
+`C:\Program Files\WindowsApps\ROBLOXCorporation.RobloxGDK_*`, và ghi dữ liệu WebView2 ra đĩa tại:
+
+```
+%LOCALAPPDATA%\Roblox\UniversalApp\WebView2\EBWebView\
+  ├─ Default\Network\Cookies     (SQLite, bảng `cookies`, cột `encrypted_value`)
+  └─ Local State                 (os_crypt.encrypted_key)
+```
+
+- Cookie mã hóa **AES-256-GCM**, tiền tố `v10`: `[0:3]=b"v10"`, `[3:15]=nonce (12B)`, phần còn lại = ciphertext+tag.
+- Khóa AES = `Local State` → `os_crypt.encrypted_key` (base64) → bỏ 5 byte đầu `DPAPI` → **CryptUnprotectData** (DPAPI, theo tài khoản Windows hiện tại) → 32 byte.
+- DB bị Roblox khóa khi đang chạy → **copy ra temp rồi đọc** (chế độ rollback journal, dữ liệu đã commit nằm trong file `Cookies` chính).
+- Chromium ghi cookie xuống đĩa **trễ vài giây** → đọc có thử lại; xác thực bằng `GET users.roblox.com/v1/users/authenticated` để chắc đúng tài khoản vừa tạo.
+- Phải đọc **sau khi tạo xong, TRƯỚC khi Log Out** (đăng xuất xóa `.ROBLOSECURITY` khỏi DB).
+
+> ⚠️ Khác với cổng debug WebView2: đọc file trên đĩa **không** đụng vào tiến trình đang chạy nên **không** làm PerimeterX rớt check human.
+
+Cài đặt trong code: `local_cookie.py` (giải mã + ghi file) và bước `("save_cookie",)` trong `V3_FLOW`
+(ghi `username:password:cookie` vào `accounts_cookies_v3.txt`). Gói GDK trong
+`%LOCALAPPDATA%\Packages\ROBLOXCorporation.RobloxGDK_*` **không** chứa file Cookies — dữ liệu
+nằm ở `UniversalApp\WebView2` nói trên.

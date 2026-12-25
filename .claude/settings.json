@@ -40,7 +40,12 @@
       "Bash(mv reqscope.py devtools/reqscope.py)",
       "Bash(mv roblox_netlog.py devtools/roblox_netlog.py)",
       "PowerShell(python -c \"import ocr_click as c; print\\(c.V3_FLOW[:9]\\)\")",
-      "PowerShell(python -c \"import ocr_click\"; if \\($?\\) { \"ok\" })"
+      "PowerShell(python -c \"import ocr_click\"; if \\($?\\) { \"ok\" })",
+      "PowerShell(\"env User: [\" + [Environment]::GetEnvironmentVariable\\('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','User'\\) + \"]\"; try { $r=\\(Invoke-WebRequest http://127.0.0.1:9222/json/version -UseBasicParsing -TimeoutSec 2\\).Content; \"port 9222 ĐANG MỞ\" } catch { \"port 9222: đóng\" })",
+      "PowerShell(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object { $_.CommandLine -match 'remote-debugging-port' } | ForEach-Object { \"PID $\\($_.ProcessId\\): \" + \\([regex]::Match\\($_.CommandLine,'--remote-debugging-port=\\\\d+'\\).Value\\) }; \"xong\")",
+      "PowerShell(python -I \"C:\\\\Users\\\\PV01\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\s\\\\376317605941\\\\scratchpad\\\\probe_cookie.py\")",
+      "PowerShell(python -c \"import ocr_click, local_cookie; print\\('V3 steps:'\\); [print\\(' ', s[0]\\) for s in ocr_click.V3_FLOW]\"; if\\($?\\){ \"import ok\" })",
+      "PowerShell(python -I -c \"import local_cookie as lc; print\\('DB ton tai:', __import__\\('os'\\).path.exists\\(lc.COOKIES_DB\\)\\); r=lc.read_roblosecurity\\(expect_name='khong_co_tai_khoan', timeout=2, log=print\\); print\\('ket qua:', r\\)\")"
     ]
   }
 }

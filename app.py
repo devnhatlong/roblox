@@ -74,6 +74,7 @@ STEP_NAMES = {
     "click_once": "Bấm 1 lần", "wait_gone": "Chờ tắt",
     "click_if": "Bấm nếu có", "click_menu": "Bấm menu ☰", "dismiss_popups": "Tắt popup",
     "sign_out_store": "Đăng xuất trong app",
+    "save_cookie": "Lấy cookie (đọc trên máy)",
 "dismiss_cookie": "Tắt thanh cookie",
     "get_cookie_logout": "Lấy cookie, Bypass FR và đăng xuất phiên khác",
 }

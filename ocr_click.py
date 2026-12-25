@@ -166,13 +166,15 @@ V2_FLOW = DEFAULT_FLOW[:8] + [
     ("wait", "Create Account", "90"),
 ]
 
-# Kịch bản v3: chạy trên bản Microsoft Store như kịch bản gốc nhưng không lấy cookie. Tạo
-# xong (qua check human) thì tắt popup quảng cáo, rồi đăng xuất mọi phiên khác ngay trong app
-# (More -> Settings -> Security -> Log Out of All Other Sessions), rồi đăng xuất trong app
-# (More -> Log Out) để về trang Create Account, KHÔNG tắt game.
+# Kịch bản v3: chạy trên bản Microsoft Store như kịch bản gốc. Tạo xong (qua check human) thì
+# LẤY COOKIE ngay trên máy (đọc .ROBLOSECURITY trong WebView2 đã ghi ra đĩa, không cần cổng
+# debug nên không rớt check human, cũng không cần BoneVN), rồi tắt popup quảng cáo, đăng xuất
+# mọi phiên khác ngay trong app (More -> Settings -> Security -> Log Out of All Other Sessions),
+# rồi đăng xuất trong app (More -> Log Out) để về trang Create Account, KHÔNG tắt game.
 # Bước chọn năm giống kịch bản gốc: vẫn có lúc hộp ngày sinh mở ra trống ("----  --  ----"),
 # nên phải dò cột trống và lăn từng cột trước khi chọn năm.
 V3_FLOW = DEFAULT_FLOW[:8] + [
+    ("save_cookie",),      # đọc + giải mã cookie tài khoản vừa tạo, ghi accounts_cookies_v3.txt
     ("dismiss_popups",),   # tắt popup quảng cáo (Dismiss / Not now / dấu X / bấm ra ngoài)
     ("click", "=More"),    # mục "More" ở thanh bên trái
     # để chuột tại ô Marketplace, lăn xuống mỗi lượt 4 nấc tới khi thấy ô Settings
@@ -3253,6 +3255,28 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             ok = click_menu_button(timeout, log, dry_run, state)
         elif step[0] == "dismiss_popups":
             ok = dismiss_home_popups(timeout, log, dry_run, state)
+        elif step[0] == "save_cookie":
+            # Đọc .ROBLOSECURITY của tài khoản vừa tạo ngay trên máy (WebView2 bản Store ghi
+            # cookie ra đĩa), giải mã rồi ghi vào file. Không cần cổng debug, không gọi BoneVN.
+            if dry_run:
+                ok = True
+            else:
+                import local_cookie
+                acc = state.get("last_name") or username
+                got = local_cookie.read_roblosecurity(
+                    expect_name=acc, timeout=25, log=log,
+                    should_cancel=lambda: CONTROL.stopped)
+                if got:
+                    cookie, name = got
+                    path = os.path.join(BASE_DIR, "accounts_cookies_v3.txt")
+                    local_cookie.save_to_file(path, name, password, cookie)
+                    log(f"Đã lấy cookie cho {name} và ghi vào {os.path.basename(path)} "
+                        f"(…{cookie[-6:]}).")
+                    ok = True
+                else:
+                    # Không lấy được cookie thì không làm hỏng cả quy trình: báo rồi chạy tiếp.
+                    log("Không lấy được cookie cục bộ cho tài khoản này; chạy tiếp các bước sau.")
+                    ok = True
         elif step[0] == "sign_out_store":
             ok = sign_out_store(log, dry_run, state)
         elif step[0] == "click_once":

@@ -182,8 +182,9 @@ V3_FLOW = DEFAULT_FLOW[:8] + [
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),                                # popup "Are you sure?"
     ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
-    # tắt hẳn Roblox rồi chờ 20 giây: mở lại ngay thì Windows báo "already running" (0x800705b4)
-    ("close_roblox", "20"),
+    # tắt hẳn Roblox, kể cả WebView2 con của trang Security (sót nó là mở lại báo
+    # "already running" 0x800705b4)
+    ("close_roblox",),
     ("roblox",),                                          # mở lại Roblox
     ("wait", "Create Account", "90"),
 ]
@@ -286,10 +287,70 @@ def _is_player_path(path):
     return "\\roblox\\versions\\" in path
 
 
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+
+TH32CS_SNAPPROCESS = 0x2
+kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+
+
+def _parent_map():
+    """{pid: pid cha} của mọi tiến trình đang chạy."""
+    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snap or snap == wintypes.HANDLE(-1).value:
+        return {}
+    parents = {}
+    try:
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            parents[entry.th32ProcessID] = entry.th32ParentProcessID
+            ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snap)
+    return parents
+
+
+def _with_descendants(pids):
+    """`pids` cùng mọi tiến trình con, cháu của chúng (vd msedgewebview2.exe mà Roblox mở để
+    hiện trang Settings -> Security: file chạy nằm ngoài thư mục Roblox nhưng còn sống là
+    Windows vẫn coi game đang chạy -> mở lại báo "already running" 0x800705b4)."""
+    result = list(pids)
+    if not result:
+        return result
+    children = {}
+    for pid, parent in _parent_map().items():
+        if pid != parent:
+            children.setdefault(parent, []).append(pid)
+    seen = set(result)
+    i = 0
+    while i < len(result):
+        for child in children.get(result[i], ()):
+            if child not in seen:
+                seen.add(child)
+                result.append(child)
+        i += 1
+    return result
+
+
 def _roblox_pids():
     """Mọi tiến trình của Roblox: các file chạy trong thư mục cài app Roblox (RobloxPlayerBeta,
-    RobloxCrashHandler, gamelaunchhelper...). ROBLOX_VARIANT == "player": chỉ lấy bản Player
-    (để không tắt nhầm bản Microsoft Store đang mở)."""
+    RobloxCrashHandler, gamelaunchhelper...) cùng các tiến trình con của chúng (WebView2...).
+    ROBLOX_VARIANT == "player": chỉ lấy bản Player (để không tắt nhầm bản Microsoft Store)."""
+    return _with_descendants(_roblox_own_pids())
+
+
+def _roblox_own_pids():
+    """Các tiến trình có file chạy nằm trong thư mục cài app Roblox (không kể tiến trình con)."""
     psapi = ctypes.WinDLL("psapi")
     arr = (wintypes.DWORD * 4096)()
     needed = wintypes.DWORD()
@@ -1343,6 +1404,9 @@ def close_roblox(log=print, settle=None):
     """Tắt app Roblox: gửi lệnh đóng cửa sổ, chờ một chút rồi buộc tắt hẳn tiến trình (để lần
     mở sau app đọc lại phiên đăng nhập từ đầu). Trả về True nếu đã tắt."""
     _sleep(CREATE_SETTLE if settle is None else settle)
+    # Ghi lại cả cây tiến trình TRƯỚC khi đóng: Roblox thoát trước thì tiến trình con (WebView2
+    # của trang Settings) thành mồ côi, không còn dò được qua tiến trình cha nữa.
+    tree = {pid: _process_path(pid) for pid in _roblox_pids()}
     hwnd = find_roblox_window()
     if hwnd:
         log("Tắt Roblox...")
@@ -1353,19 +1417,26 @@ def close_roblox(log=print, settle=None):
     # Tắt hẳn MỌI tiến trình Roblox (cả RobloxCrashHandler...): còn sót một cái là lần mở sau
     # báo "This game is already running".
     deadline = _now() + 15
+    pids, logged = [], False
     while _now() < deadline:
-        pids = _roblox_pids()
+        # còn sống = pid vẫn chạy đúng file cũ (không phải pid đã bị tiến trình khác dùng lại)
+        left = [pid for pid, path in tree.items() if path and _process_path(pid) == path]
+        pids = _with_descendants(list(dict.fromkeys(_roblox_own_pids() + left)))
         if not pids:
             log("Đã tắt hẳn Roblox.")
             _sleep(ROBLOX_EXIT_SETTLE)
             return True
+        if not logged:
+            names = sorted({_process_name(p) or str(p) for p in pids})
+            log(f"Kill tiến trình Roblox còn sót: {', '.join(names)}")
+            logged = True
         for pid in pids:
             h = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
             if h:
                 kernel32.TerminateProcess(h, 1)
                 kernel32.CloseHandle(h)
         _sleep(0.5)
-    log(f"Không tắt hẳn được Roblox (còn tiến trình {_roblox_pids()}).")
+    log(f"Không tắt hẳn được Roblox (còn tiến trình {pids}).")
     return False
 
 

@@ -174,24 +174,63 @@ V2_FLOW = DEFAULT_FLOW[:8] + [
 # Bước chọn năm giống kịch bản gốc: vẫn có lúc hộp ngày sinh mở ra trống ("----  --  ----"),
 # nên phải dò cột trống và lăn từng cột trước khi chọn năm.
 V3_FLOW = DEFAULT_FLOW[:8] + [
-    ("save_cookie",),      # đọc + giải mã cookie tài khoản vừa tạo, ghi accounts_cookies_v3.txt
     ("dismiss_popups",),   # tắt popup quảng cáo (Dismiss / Not now / dấu X / bấm ra ngoài)
+    # ===== LẦN 1 vào Security: WebView2 ghi cookie tài khoản mới xuống đĩa, rồi LẤY COOKIE =====
+    # Cookie mới chỉ xuất hiện trên đĩa SAU khi một trang web roblox load; vào Security để kích hoạt.
+    # KHÔNG đọc được khi trang còn mở (WebView2 khoá file Cookies -> "unable to open database file"),
+    # nên đóng trang rồi mới đọc. Phải đọc TRƯỚC "Log Out of All Other Sessions" vì log-out-all làm
+    # cookie bắt SAU đó hết hạn (vô giá trị).
     ("click", "=More"),    # mục "More" ở thanh bên trái
     # để chuột tại ô Marketplace, lăn xuống mỗi lượt 4 nấc tới khi thấy ô Settings
     ("scroll", "=Marketplace", "=Settings", "down", "4"),
     ("click", "=Settings"),
     ("click", "=Security"),
-    # trang Security (web) mở ra: chờ nội dung tải xong
+    ("wait", "Enhanced protection|Two-step verification", "60"),  # chờ trang web load xong -> cookie đã ghi
+    ("close_security_web",),   # đóng trang -> WebView2 nhả khoá file Cookies
+    ("save_cookie",),          # ← LẤY COOKIE (trước log-out-all, lúc còn giá trị)
+    # ===== LẦN 2 vào Security: "Log Out of All Other Sessions" (cookie đã lưu an toàn) =====
+    ("click", "=More"),
+    ("scroll", "=Marketplace", "=Settings", "down", "4"),
+    ("click", "=Settings"),
+    ("click", "=Security"),
     ("wait", "Enhanced protection|Two-step verification", "60"),
     ("scroll", "Enhanced protection", "Log Out of All Other Sessions", "down", "4"),
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),                                # popup "Are you sure?"
     ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
-    # đóng trang Security (X) -> More -> lăn xuống cuối -> Log Out -> Log Out (popup).
-    # Không tắt game: tắt rồi mở lại thì Gaming Services giữ phiên ~30 giây ("already running").
-    # Bước nào không được thì mới tắt hẳn Roblox rồi mở lại.
-    ("sign_out_store",),
-    ("wait", "Create Account", "30"),
+    # Đăng xuất AN TOÀN về Create Account: KHÔNG bấm Log Out trong app (phòng khi nó gọi API logout
+    # làm token hết hạn) — tắt Roblox, xóa cookie phiên cục bộ, mở lại. Token đã lưu giữ nguyên.
+    ("local_logout_store",),
+    ("wait", "Create Account", "90"),
+]
+
+# Kịch bản v3-CDP: như v3 nhưng LẤY COOKIE qua CDP (đọc .ROBLOSECURITY SỐNG từ bộ nhớ WebView2),
+# thay vì đọc đĩa. Cổng debug WebView2 được bật TRƯỚC khi Roblox khởi động (app.py lo việc này: bật
+# env + mở lại Roblox ở đầu run, tắt env ở cuối). Ưu điểm so với v3 đọc đĩa:
+#   - Đọc được NGAY cả khi trang Security CÒN MỞ (CDP đọc bộ nhớ, không dính khoá file / flush đĩa /
+#     giải mã v10 / 32-byte prefix) -> CHỈ cần vào Security MỘT LẦN, đọc cookie xong làm luôn
+#     log-out-all tại đó, không phải đóng trang hay vào Security lần 2.
+#   - Lấy cookie SỐNG TRƯỚC log-out-all (đúng yêu cầu: log-out-all làm cookie bắt sau đó hết hạn).
+# An toàn check human: cổng chỉ MỞ suông lúc signup (không có client CDP nối vào), chỉ nối CDP ở bước
+# save_cookie_cdp (sau signup, tại trang Security) nên không rớt check human (đã kiểm chứng tay).
+V3_CDP_FLOW = DEFAULT_FLOW[:8] + [
+    ("dismiss_popups",),
+    # Vào Security: WebView2 spawn (mở cổng debug) + tài khoản đã đăng nhập -> cookie sống trong bộ nhớ.
+    ("click", "=More"),
+    ("scroll", "=Marketplace", "=Settings", "down", "4"),
+    ("click", "=Settings"),
+    ("click", "=Security"),
+    ("wait", "Enhanced protection|Two-step verification", "60"),  # chờ trang web load xong
+    ("save_cookie_cdp",),      # ← LẤY COOKIE qua CDP (trang còn mở cũng được), TRƯỚC log-out-all
+    # Ngay tại trang Security này làm luôn "Log Out of All Other Sessions" (cookie đã lưu an toàn).
+    ("scroll", "Enhanced protection", "Log Out of All Other Sessions", "down", "4"),
+    ("click", "Log Out of All Other Sessions"),
+    ("click", "=Log Out"),                                # popup "Are you sure?"
+    ("wait_gone", "logged out of all other sessions", "30"),
+    # Đăng xuất AN TOÀN về Create Account (không gọi API logout): tắt Roblox, xóa cookie phiên cục bộ,
+    # mở lại. Roblox mở lại vẫn kèm cổng debug vì env còn bật suốt run.
+    ("local_logout_store",),
+    ("wait", "Create Account", "90"),
 ]
 
 # Bản Roblox đang làm việc: "store" (Microsoft Store / GDK) hoặc "player" (Roblox Player từ web).
@@ -864,6 +903,60 @@ STORE_SIGNED_OUT = "Create Account|=Log In"
 STORE_MORE_BOTTOM = "=Exit"
 
 
+def close_security_web(log=print, dry_run=False, state=None):
+    """Đóng trang web Security (bấm dấu X góc trên-trái, cùng hàng với tiêu đề "Security") để về
+    lại UI gốc của app. Nhờ đóng trang web roblox mà WebView2 NHẢ KHOÁ file Cookies, nên ngay sau
+    bước này có thể đọc .ROBLOSECURITY trên đĩa. An toàn nếu trang đã đóng (không thấy thì thôi).
+    Trả về True nếu đã xử lý xong (kể cả khi trang vốn đã đóng)."""
+    state = state if state is not None else {}
+    if dry_run:
+        return True
+    hwnd = _target_window(state)
+    if not hwnd:
+        log("Đóng trang Security: không thấy cửa sổ Roblox.")
+        return False
+    try:
+        img = capture_window(hwnd)
+        lines = read_lines(img)
+    except RuntimeError:
+        return False
+    title = None
+    for t, box in lines:
+        if t.strip() == "Security" and box[0] > img.width * 0.3:
+            if title is None or box[1] < title[1]:
+                title = box  # tiêu đề ở giữa trên cùng, không phải mục "Security" ở cột trái
+    if title:
+        x, y = 22, int(title[1] + title[3] / 2) - 4
+        log(f"Đóng trang Security tại ({x}, {y}) để WebView2 nhả khoá file Cookies.")
+        move_mouse_to(hwnd, x, y)
+        _sleep(0.3)
+        click_foreground(hwnd, x, y)
+        wait_screen_stable(hwnd, quiet=0.8, timeout=5)
+    else:
+        log("Đóng trang Security: không thấy tiêu đề (có thể đã đóng).")
+    return True
+
+
+def local_logout_store(log=print, dry_run=False, state=None):
+    """Đăng xuất AN TOÀN cho bản Store mà KHÔNG gọi API logout của Roblox (nhờ vậy cookie đã lưu vào
+    accounts_cookies_v3.txt vẫn còn giá trị): tắt hẳn Roblox, XÓA cookie phiên roblox trong WebView2
+    trên đĩa (đăng xuất cục bộ), rồi mở lại app — không còn phiên nên về màn Create Account.
+    Trả về True nếu mở lại được Roblox."""
+    state = state if state is not None else {}
+    if dry_run:
+        return True
+    close_roblox(log, settle=0, graceful=False)
+    _sleep(1.0)  # chờ tiến trình thoát hẳn để file Cookies hết khoá trước khi xóa
+    try:
+        import local_cookie
+        n = local_cookie.clear_local_session()
+        log(f"Đã xóa {n} cookie roblox cục bộ (đăng xuất không gọi API — token đã lưu giữ nguyên).")
+    except Exception as exc:
+        log(f"Lỗi xóa cookie cục bộ: {type(exc).__name__}: {exc}")
+    state.pop("window", None)
+    return bool(open_roblox_and_wait(log))
+
+
 def sign_out_store(log=print, dry_run=False, state=None):
     """Đăng xuất ngay trong app bản Microsoft Store (không tắt game), đang ở trang Security
     (web) sau bước "Log Out of All Other Sessions":
@@ -907,17 +1000,8 @@ def sign_out_store(log=print, dry_run=False, state=None):
         state.pop("window", None)
         return bool(open_roblox_and_wait(log))
 
-    # 1) Đóng trang web Security: dấu X góc trên-trái, cùng hàng với tiêu đề "Security".
-    img, lines = screen()
-    title = None
-    for t, box in lines:
-        if t.strip() == "Security" and img is not None and box[0] > img.width * 0.3:
-            if title is None or box[1] < title[1]:
-                title = box  # tiêu đề ở giữa trên cùng, không phải mục "Security" ở cột trái
-    if title:
-        click_at(22, int(title[1] + title[3] / 2) - 4, "dấu X đóng trang Security")
-    else:
-        log("Đăng xuất: không thấy tiêu đề trang Security (có thể đã đóng), bấm More luôn.")
+    # 1) Đóng trang web Security (nếu còn mở): dấu X góc trên-trái, cùng hàng với tiêu đề "Security".
+    close_security_web(log, False, state)
 
     # 2) Bấm "More" ở thanh bên trái.
     if not ocr_find_and_click("=More", 10, "foreground", log, False, state, retries=2):
@@ -1326,6 +1410,52 @@ def launch_roblox(log=print):
     _roblox_aumid = _roblox_aumid or find_roblox_aumid() or DEFAULT_ROBLOX_AUMID
     log(f"Không thấy cửa sổ Roblox: đang mở Roblox ({_roblox_aumid})...")
     subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{_roblox_aumid}"])
+
+
+# ---------------------------------------------------------------- cổng debug WebView2 (CDP)
+# Để đọc cookie SỐNG từ bộ nhớ WebView2 qua CDP (không dính giải mã/flush đĩa, lấy được TRƯỚC
+# log-out-all). Bật env cổng debug trong CẢ os.environ (để tiến trình con explorer->Roblox->WebView2
+# kế thừa trực tiếp) LẪN registry (+broadcast), GIỮ nguyên tới khi tắt. WebView2 của Roblox spawn
+# TRỄ (chỉ khi có trang web load), nên env phải còn set lúc đó. Lúc SIGNUP đừng nối CDP (chỉ nối sau
+# khi vào trang web) để không rớt check human.
+_WEBVIEW_DEBUG_ENV = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
+
+
+def _broadcast_env_change():
+    res = wintypes.DWORD()
+    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 3000,
+                                             ctypes.byref(res))
+
+
+def enable_webview_debug(port=9222):
+    """Bật cổng debug WebView2 (os.environ + registry HKCU\\Environment + broadcast). KHÔNG tự reset
+    — nhớ gọi disable_webview_debug() khi xong (nếu không, các app WebView2 khác cũng mở cổng debug)."""
+    import winreg
+    val = f"--remote-debugging-port={port}"
+    os.environ[_WEBVIEW_DEBUG_ENV] = val
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, _WEBVIEW_DEBUG_ENV, 0, winreg.REG_SZ, val)
+    _broadcast_env_change()
+
+
+def disable_webview_debug():
+    """Tắt cổng debug WebView2: xóa env khỏi os.environ và registry, trả máy về bình thường."""
+    import winreg
+    os.environ.pop(_WEBVIEW_DEBUG_ENV, None)
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
+        try:
+            winreg.DeleteValue(k, _WEBVIEW_DEBUG_ENV)
+        except FileNotFoundError:
+            pass
+    _broadcast_env_change()
+
+
+def relaunch_with_debug(port=9222, log=print):
+    """Tắt rồi mở lại Roblox để WebView2 khởi động KÈM cổng debug (env phải đã bật qua
+    enable_webview_debug trước đó — tiến trình con kế thừa os.environ). Trả về hwnd hoặc None."""
+    close_roblox(log, settle=0, graceful=False)
+    _sleep(1.0)
+    return open_roblox_and_wait(log)
 
 
 # ---------------------------------------------------------------- quy trình chính
@@ -3258,25 +3388,63 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
         elif step[0] == "save_cookie":
             # Đọc .ROBLOSECURITY của tài khoản vừa tạo ngay trên máy (WebView2 bản Store ghi
             # cookie ra đĩa), giải mã rồi ghi vào file. Không cần cổng debug, không gọi BoneVN.
-            if dry_run:
+            if dry_run or state.get("cookie_saved"):
+                # dry-run, hoặc đã lấy cookie ở lần trước trong cùng tài khoản này: khỏi làm lại
+                # (bước save_cookie có thể xuất hiện 2 lần trong flow để thử lại — tránh ghi trùng).
                 ok = True
             else:
                 import local_cookie
                 acc = state.get("last_name") or username
+                # timeout đọc (giây) có thể truyền trong step: ("save_cookie", "12"). Lần thử sớm
+                # (ngay sau tạo) để ngắn cho khỏi phí thời gian nếu cookie chưa kịp ghi; lần sau
+                # (sau khi mở trang Security) để dài hơn vì đó là lần chắc ăn.
+                ck_timeout = int(step[1]) if len(step) > 1 else 25
                 got = local_cookie.read_roblosecurity(
-                    expect_name=acc, timeout=25, log=log,
+                    expect_name=acc, timeout=ck_timeout, log=log,
                     should_cancel=lambda: CONTROL.stopped)
                 if got:
                     cookie, name = got
                     path = os.path.join(BASE_DIR, "accounts_cookies_v3.txt")
                     local_cookie.save_to_file(path, name, password, cookie)
+                    state["cookie_saved"] = True
                     log(f"Đã lấy cookie cho {name} và ghi vào {os.path.basename(path)} "
                         f"(…{cookie[-6:]}).")
                     ok = True
                 else:
-                    # Không lấy được cookie thì không làm hỏng cả quy trình: báo rồi chạy tiếp.
-                    log("Không lấy được cookie cục bộ cho tài khoản này; chạy tiếp các bước sau.")
+                    # Không lấy được thì không làm hỏng quy trình: báo rồi chạy tiếp. Flow v3 còn
+                    # một bước save_cookie dự phòng ở cuối (trước khi đăng xuất) để thử lại.
+                    log("Chưa lấy được cookie cục bộ lần này (cookie có thể chưa ghi xuống đĩa).")
                     ok = True
+        elif step[0] == "save_cookie_cdp":
+            # Đọc .ROBLOSECURITY SỐNG từ bộ nhớ WebView2 qua CDP (cổng debug đã bật từ lúc Roblox
+            # khởi động). Khác save_cookie đọc đĩa: CDP lấy được NGAY cả khi trang Security còn mở
+            # (không dính khoá file / flush đĩa / giải mã), nên gọi được TRƯỚC log-out-all mà không
+            # cần đóng trang. Chỉ nối CDP ở đây (sau signup) để lúc tạo tài khoản không rớt check human.
+            if dry_run or state.get("cookie_saved"):
+                ok = True
+            else:
+                import local_cookie
+                acc = state.get("last_name") or username
+                port = int(step[1]) if len(step) > 1 else 9222
+                ck_timeout = int(step[2]) if len(step) > 2 else 30
+                got = local_cookie.read_roblosecurity_cdp(
+                    expect_name=acc, port=port, timeout=ck_timeout, log=log,
+                    should_cancel=lambda: CONTROL.stopped)
+                if got:
+                    cookie, name = got
+                    path = os.path.join(BASE_DIR, "accounts_cookies_v3.txt")
+                    local_cookie.save_to_file(path, name, password, cookie)
+                    state["cookie_saved"] = True
+                    log(f"Đã lấy cookie (CDP) cho {name} và ghi vào {os.path.basename(path)} "
+                        f"(…{cookie[-6:]}).")
+                    ok = True
+                else:
+                    log("Chưa lấy được cookie qua CDP lần này (cổng debug chưa mở / app chưa xong?).")
+                    ok = True
+        elif step[0] == "close_security_web":
+            ok = close_security_web(log, dry_run, state)
+        elif step[0] == "local_logout_store":
+            ok = local_logout_store(log, dry_run, state)
         elif step[0] == "sign_out_store":
             ok = sign_out_store(log, dry_run, state)
         elif step[0] == "click_once":

@@ -46,7 +46,7 @@ CREATED_PATH_V3 = os.path.join(APP_DIR, "accounts_created_v3.txt")  # tài kho�
 def created_path(flow):
     if flow is core.V2_FLOW:
         return CREATED_PATH_V2
-    if flow is core.V3_FLOW:
+    if flow in (core.V3_FLOW, core.V3_CDP_FLOW):
         return CREATED_PATH_V3
     return CREATED_PATH
 TAKEN_PATH = core._taken_path(core.DEFAULT_NAMES)  # names_taken.txt: tên đã tồn tại
@@ -75,6 +75,9 @@ STEP_NAMES = {
     "click_if": "Bấm nếu có", "click_menu": "Bấm menu ☰", "dismiss_popups": "Tắt popup",
     "sign_out_store": "Đăng xuất trong app",
     "save_cookie": "Lấy cookie (đọc trên máy)",
+    "save_cookie_cdp": "Lấy cookie (CDP, bộ nhớ)",
+    "close_security_web": "Đóng trang Security",
+    "local_logout_store": "Đăng xuất cục bộ",
 "dismiss_cookie": "Tắt thanh cookie",
     "get_cookie_logout": "Lấy cookie, Bypass FR và đăng xuất phiên khác",
 }
@@ -300,6 +303,14 @@ class RunWorker(QThread):
         result, last_row, last_step = "finished", -1, -1
         next_start = self.start_at
         replace = None  # tên vừa bị trùng, đang nằm trong ô Username của form đang mở
+        cdp = self.flow is core.V3_CDP_FLOW
+        if cdp:
+            # Cổng debug WebView2 phải bật TRƯỚC khi Roblox khởi động -> bật env rồi mở lại Roblox
+            # ngay đây (đầu run). Env giữ nguyên suốt run nên các lần local_logout_store mở lại Roblox
+            # sau đó vẫn kèm cổng debug. Tắt env ở finally để trả máy về bình thường.
+            self.log.emit("Bật cổng debug WebView2 (9222) và mở lại Roblox để lấy cookie qua CDP...")
+            core.enable_webview_debug(9222)
+            core.relaunch_with_debug(9222, self.log.emit)
         try:
             k = -1
             while k + 1 < len(self.accounts):
@@ -386,6 +397,10 @@ class RunWorker(QThread):
                     core._sleep(self.delay)
         except core.StopRequested:
             result = "stopped"
+        finally:
+            if cdp:
+                core.disable_webview_debug()
+                self.log.emit("Đã tắt cổng debug WebView2 (trả máy về bình thường).")
         self.done.emit(result, last_row, last_step)
 
 
@@ -849,48 +864,69 @@ class MainWindow(QMainWindow):
         self.script_v2.setToolTip("Dùng Roblox Player cài từ web, không dùng bản Microsoft Store. "
                                   "Tạo tài khoản rồi đăng xuất ngay trong app; không lấy cookie "
                                   "nên không cần BoneVN API key.")
-        self.script_v3 = QCheckBox("Kịch bản v3 (Microsoft Store, không lấy cookie)")
-        self.script_v3.setToolTip("Chạy trên bản Microsoft Store như kịch bản gốc nhưng không lấy "
-                                  "cookie (không cần BoneVN API key). Tạo xong thì đăng xuất mọi "
-                                  "phiên khác trong Settings → Security, rồi đăng xuất trong app "
-                                  "(More → Log Out), không tắt game.")
-        # Mỗi lúc chỉ một kịch bản: nếu cấu hình cũ bật cả hai thì giữ v2.
+        self.script_v3 = QCheckBox("Kịch bản v3 (Microsoft Store, lấy cookie trên máy)")
+        self.script_v3.setToolTip("Chạy trên bản Microsoft Store. Tạo xong là LẤY COOKIE NGAY trên "
+                                  "máy (đọc .ROBLOSECURITY trong WebView2 đã ghi ra đĩa) — không cần "
+                                  "đăng nhập lại, không cần cổng debug, không cần BoneVN API key. Ghi "
+                                  "vào accounts_cookies_v3.txt. Rồi đăng xuất mọi phiên khác trong "
+                                  "Settings → Security và đăng xuất trong app (More → Log Out), không "
+                                  "tắt game.")
+        self.script_v3cdp = QCheckBox("Kịch bản v3-CDP (Store, lấy cookie qua CDP)")
+        self.script_v3cdp.setToolTip("Như v3 nhưng lấy cookie SỐNG từ bộ nhớ WebView2 qua cổng debug "
+                                     "(CDP). App tự bật cổng debug và mở lại Roblox lúc bắt đầu chạy, "
+                                     "tắt lúc dừng. Lấy được cookie TRƯỚC 'Log Out of All Other "
+                                     "Sessions' (lúc còn giá trị), chỉ cần vào Security MỘT lần. Cổng "
+                                     "debug chỉ mở suông lúc signup (không nối CDP) nên không rớt check "
+                                     "human. Ghi vào accounts_cookies_v3.txt.")
+        self._script_boxes = [self.script_v2, self.script_v3, self.script_v3cdp]
+        # Mỗi lúc chỉ một kịch bản: nếu cấu hình cũ bật nhiều thì ưu tiên theo thứ tự v2 > v3 > v3cdp.
         self.script_v2.setChecked(bonevn_config.get("ScriptV2") == "1")
-        self.script_v3.setChecked(bonevn_config.get("ScriptV3") == "1"
-                                  and not self.script_v2.isChecked())
-        self.script_v2.toggled.connect(lambda on: self._on_script_toggled(self.script_v2, on))
-        self.script_v3.toggled.connect(lambda on: self._on_script_toggled(self.script_v3, on))
+        # Mặc định bật v3 (lấy cookie trên máy, nhanh) nếu người dùng chưa từng chọn kịch bản nào.
+        v3_default = bonevn_config.get("ScriptV3") == "1" or not bonevn_config.has("ScriptV3")
+        self.script_v3.setChecked(v3_default and not self.script_v2.isChecked())
+        self.script_v3cdp.setChecked(bonevn_config.get("ScriptV3Cdp") == "1"
+                                     and not self.script_v2.isChecked()
+                                     and not self.script_v3.isChecked())
+        for b in self._script_boxes:
+            b.toggled.connect(lambda on, box=b: self._on_script_toggled(box, on))
         lay.addWidget(self.stop_on_error)
         lay.addWidget(self.keep_front)
         lay.addWidget(self.script_v2)
         lay.addWidget(self.script_v3)
+        lay.addWidget(self.script_v3cdp)
         self.inputs += [self.timeout, self.delay, self.auto_retry, self.stop_on_error,
-                        self.keep_front, self.script_v2, self.script_v3]
+                        self.keep_front, self.script_v2, self.script_v3, self.script_v3cdp]
         return frame
 
     def _current_flow(self):
         if self.script_v2.isChecked():
             return core.V2_FLOW
+        if self.script_v3cdp.isChecked():
+            return core.V3_CDP_FLOW
         if self.script_v3.isChecked():
             return core.V3_FLOW
         return core.DEFAULT_FLOW
 
     def _on_script_toggled(self, box, on):
-        """Tích một kịch bản thì bỏ tích kịch bản kia (mỗi lúc chỉ chạy một flow)."""
-        other = self.script_v3 if box is self.script_v2 else self.script_v2
-        if on and other.isChecked():
-            other.blockSignals(True)
-            other.setChecked(False)
-            other.blockSignals(False)
+        """Tích một kịch bản thì bỏ tích các kịch bản kia (mỗi lúc chỉ chạy một flow)."""
+        if on:
+            for other in self._script_boxes:
+                if other is not box and other.isChecked():
+                    other.blockSignals(True)
+                    other.setChecked(False)
+                    other.blockSignals(False)
         bonevn_config.set("ScriptV2", "1" if self.script_v2.isChecked() else "0")
         bonevn_config.set("ScriptV3", "1" if self.script_v3.isChecked() else "0")
+        bonevn_config.set("ScriptV3Cdp", "1" if self.script_v3cdp.isChecked() else "0")
         flow = self._current_flow()
         core.ROBLOX_VARIANT = "player" if flow is core.V2_FLOW else "store"
         self._hide_resume()  # số bước của các kịch bản khác nhau: bỏ điểm chạy tiếp cũ
         if flow is core.V2_FLOW:
             self.log("Đã chọn kịch bản v2 (Roblox Player).")
+        elif flow is core.V3_CDP_FLOW:
+            self.log("Đã chọn kịch bản v3-CDP (Store, lấy cookie qua CDP — trước log-out-all).")
         elif flow is core.V3_FLOW:
-            self.log("Đã chọn kịch bản v3 (Microsoft Store, không lấy cookie).")
+            self.log("Đã chọn kịch bản v3 (Microsoft Store, lấy cookie trên máy).")
         else:
             self.log("Đã chọn kịch bản gốc (Roblox Microsoft Store).")
 

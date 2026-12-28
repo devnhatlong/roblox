@@ -1032,15 +1032,18 @@ def sign_out_store(log=print, dry_run=False, state=None):
     return fallback("đăng xuất rồi mà chưa thấy trang Create Account")
 
 
-def click_menu_button(timeout=30, log=print, dry_run=False, state=None, tries=4):
+def click_menu_button(timeout=30, log=print, dry_run=False, state=None, tries=4,
+                      popup_wait=HOME_POPUP_WAIT):
     """Chờ màn hình Home, tắt popup quảng cáo nếu có, bấm nút menu 3 gạch ở góc trên-trái,
     rồi chờ bảng menu mở ra (thấy chữ trong MENU_OPENED). Bấm chưa mở thì bấm lại, tối đa
-    `tries` lần (popup không đọc được nút tắt: cú bấm ☰ rơi ra ngoài popup cũng làm nó tắt)."""
+    `tries` lần (popup không đọc được nút tắt: cú bấm ☰ rơi ra ngoài popup cũng làm nó tắt).
+    `popup_wait`: chờ popup hiện ra bấy nhiêu giây trước khi bấm (0 = không chờ, vd bước tắt popup
+    vừa chạy xong; popup có hiện thì vòng lặp bên dưới vẫn tắt)."""
     state = state if state is not None else {}
     deadline = _now() + timeout
     attempt = dismissed = 0
-    if not dry_run:
-        wait_for_any(HOME_POPUP_BUTTONS + HOME_POPUP_TITLES + HOME_POPUP_MAIN_BUTTONS, HOME_POPUP_WAIT,
+    if not dry_run and popup_wait > 0:
+        wait_for_any(HOME_POPUP_BUTTONS + HOME_POPUP_TITLES + HOME_POPUP_MAIN_BUTTONS, popup_wait,
                      lambda *_: None, state)
     while _now() < deadline and attempt < tries:
         CONTROL.check()
@@ -1110,7 +1113,8 @@ def open_settings(timeout=30, mode="foreground", log=print, dry_run=False, state
             return False
         return ocr_find_and_click("=Settings", timeout, mode, log, False, state)
     log("Không thấy mục 'More' ở thanh bên trái: mở menu ☰ để vào Settings.")
-    if not click_menu_button(timeout, log, False, state):
+    # Bước dismiss_popups ngay trước đã tắt popup: không chờ popup thêm lần nữa.
+    if not click_menu_button(timeout, log, False, state, popup_wait=0):
         return False
     # Dòng "Settings" trong bảng menu có thể kèm số thông báo ("Settings 1"): nhận cả dòng có chứa.
     found = wait_for_any(["=Settings", "Settings"], 5, lambda *_: None, state)

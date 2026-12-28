@@ -2737,9 +2737,72 @@ def type_below_label(label, value, log=print, state=None):
         type_text(value)
 
     click_foreground(hwnd, x, y, then=do_type)
-    log(f"Đã gõ lại mật khẩu vào ô dưới '{label.lstrip('=')}' ({x}, {y}).")
+    log(f"Đã gõ lại vào ô dưới '{label.lstrip('=')}' ({x}, {y}).")
     _sleep(0.3)
     return True
+
+
+def retype_username_by_error(username, log=print, state=None):
+    """Tên vừa gõ bị báo lỗi: thấy dòng đỏ "There are errors with the username" là đủ để gõ tên
+    khác, không cần đọc lại tên cũ. Ô Username nằm giữa nhãn "Username" và dòng lỗi đó: bấm vào
+    giữa ô, xoá sạch rồi gõ `username`. Trả về True nếu đã gõ (chữ trong ô đổi sang tên mới),
+    None nếu không thấy dòng lỗi (người gọi dùng cách khác), False nếu gõ không được."""
+    hwnd = _target_window(state or {})
+    if not hwnd:
+        return None
+    try:
+        lines = read_lines(capture_window(hwnd))
+    except RuntimeError:
+        return None
+    err = find_text_box(lines, USERNAME_ERRORS[0])
+    if not err:
+        return None
+    ex, ey, ew, eh = err
+    label = find_text_box(lines, "=Username")
+    if label and label[1] < ey:
+        lx, ly, lw, lh = label
+        x, y = int(lx + 120), int((ly + lh + ey) / 2)
+    else:
+        x, y = int(ex + 120), int(ey - 48)  # không đọc được nhãn: ô cao ~60px ngay trên dòng lỗi
+
+    def do_type():
+        clear_field()
+        type_text(username)
+
+    for attempt in range(1, 3):
+        click_foreground(hwnd, x, y, then=do_type)
+        _sleep(0.3)
+        try:
+            wait_screen_stable(hwnd, quiet=0.4, timeout=3)
+            after = read_lines(capture_window(hwnd))
+        except RuntimeError:
+            after = []
+        if _ocr_name_text(after, username):
+            log(f"Thấy dòng lỗi tên: đã gõ tên mới '{username}' vào ô Username ({x}, {y}).")
+            return True
+        log(f"Lần {attempt}: chưa thấy tên mới trong ô Username, thử lại...")
+    return False
+
+
+def _fold_lookalike(s):
+    """Chuẩn hoá để so tên với chữ OCR: OCR hay đọc nhầm 1/l/i và 0/o (vd "cuytd1" -> "cuytdl")."""
+    return _norm(s).translate(str.maketrans("1i0", "llo"))
+
+
+def _ocr_name_text(lines, name, min_ratio=0.8):
+    """Dòng OCR là tên `name` (cho phép đọc nhầm 1/l/i, 0/o và sai nhẹ vài ký tự). Trả về chữ
+    OCR đọc được của dòng đó (để tìm lại bằng find_text "=..."), hoặc None."""
+    import difflib
+    target = _fold_lookalike(name)
+    best = None
+    for text, _ in lines:
+        t = _fold_lookalike(text)
+        if not t:
+            continue
+        r = 1.0 if t == target else difflib.SequenceMatcher(None, target, t).ratio()
+        if r >= min_ratio and (best is None or r > best[0]):
+            best = (r, text)
+    return best[1] if best else None
 
 
 def _name_field_ok(lines, name, password):
@@ -3259,11 +3322,35 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 # "Try: ..."): lăn lên đầu form, bấm vào ô có tên cũ rồi gõ đè tên mới.
                 state["retyping"] = True
                 wheel_form(state, up=True)
+                # Cách chính: thấy dòng "There are errors with the username" là bấm vào ô ngay
+                # trên dòng đó gõ tên mới luôn (không cần đọc lại tên cũ).
+                done = retype_username_by_error(username, log, state)
                 field = "=" + replace_name
-                _, _, pos = wait_for_text(field, 5, log, state)
-                if not pos:
-                    field = step[1]  # không đọc được tên cũ: thử chữ gợi ý
-                ok = ocr_find_and_type(field, username, timeout, log, dry_run, state)
+                hwnd_f = pos = None
+                if done is None:
+                    # Không thấy dòng lỗi: tìm ô theo tên cũ như trước.
+                    hwnd_f, _, pos = wait_for_text(field, 3, lambda *_: None, state)
+                if done is not None:
+                    ok = done
+                else:
+                    if not pos and hwnd_f:
+                        # OCR đọc tên cũ hơi khác (vd "cuytd1" thành "cuytdl"): tìm dòng giống tên cũ.
+                        try:
+                            seen = _ocr_name_text(read_lines(capture_window(hwnd_f)), replace_name)
+                        except RuntimeError:
+                            seen = None
+                        if seen:
+                            log(f"Tên cũ '{replace_name}' được OCR đọc thành '{seen}'.")
+                            field = "=" + seen
+                            pos = True
+                    if pos:
+                        ok = ocr_find_and_type(field, username, timeout, log, dry_run, state)
+                    elif wait_for_any([step[1]], 2, lambda *_: None, state):
+                        ok = ocr_find_and_type(step[1], username, timeout, log, dry_run, state)
+                    else:
+                        # Không đọc ra tên cũ lẫn chữ gợi ý: bấm vào ô ngay dưới nhãn "Username".
+                        log(f"Không đọc được tên cũ '{replace_name}': gõ vào ô dưới nhãn Username.")
+                        ok = type_below_label("=Username", username, log, state)
                 state["check_name"] = (username, i)
             elif username:
                 ok = ocr_find_and_type(step[1], username, timeout, log, dry_run, state)

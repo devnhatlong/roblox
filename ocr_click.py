@@ -1790,11 +1790,17 @@ def save_debug(img, text, log=print):
 
 
 def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=False, state=None,
-                       retries=3):
+                       retries=3, known=None):
     """Chờ chữ `text` xuất hiện trong cửa sổ Roblox rồi bấm; màn hình không đổi thì bấm lại,
     tổng cộng tối đa `retries` lần. Trả về True nếu đã bấm và màn hình đổi
-    (hoặc đã thấy chữ, khi dry_run)."""
-    hwnd, img, pos = wait_for_text(text, timeout, log, state)
+    (hoặc đã thấy chữ, khi dry_run).
+    `known`: (hwnd, (x, y)) vị trí chữ đã đọc được ngay trước đó: bấm luôn, khỏi chụp + OCR lại."""
+    if known and not dry_run:
+        hwnd, pos = known
+        img = None
+        log(f"Thấy '{text}' tại ({pos[0]}, {pos[1]}) (dùng ảnh vừa đọc).")
+    else:
+        hwnd, img, pos = wait_for_text(text, timeout, log, state)
     if not pos:
         return False
     if dry_run:
@@ -1817,6 +1823,11 @@ def ocr_find_and_click(text, timeout=30, mode="background", log=print, dry_run=F
         else:
             click_foreground(hwnd, *pos, on_hover=grab_base)
         before = base.get("img", img)
+        if before is None:
+            try:
+                before = capture_window(hwnd)
+            except RuntimeError:
+                return True  # cửa sổ vừa đổi/mất ngay sau khi bấm
         changed, after_img = _wait_screen_change(hwnd, before, CLICK_SETTLE)
         if after_img is None:
             log(f"Đã bấm '{text}' ({mode}), cửa sổ đã thay đổi.")
@@ -2279,9 +2290,12 @@ TYPE_CHECK_WAIT = 2.0
 
 
 def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=None,
-                      secret=False):
+                      secret=False, then_click=None):
     """Tìm ô có chữ gợi ý `text` (vd "Don't use your real name"), bấm vào rồi gõ `value`.
     `secret`: không in `value` ra log (vd mật khẩu).
+    `then_click`: chữ của nút (vd "Create Account#-1") bấm NGAY sau khi gõ xong, không dừng đọc
+    lại màn hình (vị trí nút lấy từ ảnh vừa chụp để tìm ô); kiểm tra đã gõ được hay chưa làm SAU
+    cú bấm. Bấm được thì ghi state["clicked_ahead"] = then_click.
     Luôn dùng chuột/bàn phím thật. Trả về True nếu đã gõ."""
     shown = "*" * len(value) if secret else value
     hwnd, img, pos = wait_for_text(text, timeout, log, state)
@@ -2297,6 +2311,8 @@ def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=N
 
     on_web = bool((state or {}).get("window"))
 
+    button = {}
+
     def locate(quiet):
         """Chờ form đứng yên rồi tìm lại ô: sau khi gõ tên, Roblox kiểm tra tên (mất ~1-2 giây)
         rồi có thể hiện dòng "Try: ..." làm form bị đẩy xuống, bấm theo tọa độ cũ sẽ trượt."""
@@ -2307,45 +2323,73 @@ def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=N
             return None
         return find_text(lines, text)
 
+    def type_and_click():
+        do_type()
+        # Bấm vào ô mật khẩu là Roblox hiện thêm 3 dòng kiểm tra ("Is not a simple password",
+        # "Is at least 8 characters long"...) làm nút bên dưới bị đẩy xuống: phải đọc lại vị trí
+        # nút SAU khi gõ (một lượt OCR), rồi bấm luôn. Chỉ coi là đã bấm khi màn hình đổi.
+        try:
+            wait_screen_stable(hwnd, quiet=0.25, timeout=1.0)
+            bpos = find_text(read_lines(capture_window(hwnd)), then_click)
+        except RuntimeError:
+            bpos = None
+        if bpos:
+            button["clicked"] = ocr_find_and_click(then_click, 5, "foreground", log, False, state,
+                                                   retries=1, known=(hwnd, bpos))
+
     def is_moved(p):
         return p and (abs(p[0] - pos[0]) > 5 or abs(p[1] - pos[1]) > 5)
 
     def check_typed():
-        """Đọc lại ô sau khi gõ, trong tối đa TYPE_CHECK_WAIT giây (ô có lúc vẽ lại chậm).
-        Trả về (True, _) nếu đã gõ; (False, "moved") nếu chữ gợi ý đổi chỗ = form bị đẩy, cú bấm
-        trượt; (False, "still") nếu chữ gợi ý vẫn nằm nguyên chỗ cũ tới hết giờ."""
+        """Đọc lại ô sau khi gõ, trong tối đa TYPE_CHECK_WAIT giây (ô có lúc vẽ lại chậm, dòng
+        kiểm tra mật khẩu màu đỏ có chữ "at least 8 characters" có thể hiện thoáng qua lúc đang
+        gõ). Trả về (True, None, lines) nếu đã gõ; (False, "moved"/"still", lines) nếu tới hết
+        giờ chữ `text` vẫn còn (ở chỗ khác / ở nguyên chỗ cũ)."""
         end = _now() + TYPE_CHECK_WAIT
         while True:
             try:
-                lines = read_lines(capture_window(hwnd))
+                img_after = capture_window(hwnd)
+                lines = read_lines(img_after)
             except RuntimeError:
-                lines = []
-            after = find_text(lines, text)
+                img_after, lines = None, []
+            # Trong app chỉ nhận dòng ghi ĐÚNG chữ gợi ý: dòng kiểm tra "Is at least 8 characters
+            # long" hiện dưới ô mật khẩu có chứa "at least 8 characters" nhưng không phải chữ gợi ý.
+            after = find_text(lines, text if on_web or text.startswith("=") else "=" + text)
             if (not secret and find_text(lines, value)) or not after:
-                return True, None
-            if is_moved(after):
+                return True, None, lines
+            if is_moved(after) and on_web:
                 # Trên web: chữ gợi ý còn đó nhưng ở chỗ khác là dòng khác trùng chữ (vd nhãn
                 # "Username, email, or phone" phía trên ô), chữ gợi ý trong ô đã mất = đã gõ.
-                # Trong app Roblox: chữ gợi ý đổi chỗ là do form bị đẩy, cú bấm đã trượt.
-                return (True, None) if on_web else (False, "moved")
+                return True, None, lines
             if _now() >= end:
-                return False, "still"
-            _sleep(0.3)
+                if img_after is not None:
+                    save_debug(img_after, "type-check-" + text, log)
+                return False, ("moved" if is_moved(after) else "still"), lines
+            _sleep(0.2)
 
     # Coi là gõ được nếu đọc thấy chữ đã gõ trong ô, hoặc chữ gợi ý `text` đã biến mất
     # (ô mật khẩu chỉ hiện dấu chấm nên chỉ dựa vào cách thứ hai).
     for attempt in range(1, 4):
         # Lần đầu chờ form đứng yên lâu hơn: Roblox đang kiểm tra tên vừa gõ, form có thể còn đổi.
         pos = locate(1.0 if attempt == 1 else 0.6) or pos
-        click_foreground(hwnd, *pos, then=do_type)
-        _sleep(0.3)
-        typed, why = check_typed()
+        button.pop("clicked", None)
+        click_foreground(hwnd, *pos, then=type_and_click if then_click else do_type)
+        if then_click and not button.get("clicked"):
+            log(f"Gõ xong nhưng bấm '{then_click}' chưa ăn: để bước sau bấm lại.")
+        _sleep(0.15)
+        typed, why, lines = check_typed()
         if typed:
             log(f"Đã gõ '{shown}' vào ô '{text}'.")
+            if button.get("clicked") and state is not None:
+                state["clicked_ahead"] = then_click
+            if state is not None:
+                # Ảnh vừa đọc để kiểm tra: bước bấm ngay sau (vd "Create Account") dùng lại, khỏi
+                # phải chụp + OCR thêm một lượt trước khi bấm.
+                state["last_screen"] = (hwnd, lines, _now())
             return True
         if why == "moved":
-            log(f"Lần {attempt}: form bị đẩy lúc bấm (chữ gợi ý '{text}' đổi chỗ), bấm trượt: "
-                "tìm lại ô rồi gõ lại...")
+            log(f"Lần {attempt}: sau {TYPE_CHECK_WAIT:g}s vẫn thấy chữ '{text}' ở chỗ khác (form "
+                "bị đẩy, bấm trượt?): tìm lại ô rồi gõ lại...")
         else:
             log(f"Lần {attempt}: sau {TYPE_CHECK_WAIT:g}s vẫn còn chữ gợi ý '{text}' trong ô, "
                 "gõ lại...")
@@ -3454,6 +3498,16 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 return found, False
 
             found = dry_run or wait_for_any(watch, wait, log, state)
+            if pending and found in USERNAME_ERRORS:
+                # Lỗi tên phải hiện liên tục mới tính (có thể chỉ thoáng qua lúc Roblox đang kiểm
+                # tra tên): hết lỗi thì chờ tiếp màn hình tạo xong (không canh lỗi tên nữa).
+                err = username_rejected(log, state, delay=0, wait=1.5)
+                if err:
+                    found = err
+                else:
+                    log(f"Lỗi tên '{found}' chỉ hiện thoáng qua: chờ tiếp...")
+                    found = wait_for_any([t for t in watch if t not in USERNAME_ERRORS],
+                                         wait, log, state)
             found, human_failed = pass_human(found)
             if not human_failed and not found and not dry_run and i > 0 \
                     and steps[i - 1][0] == "click":
@@ -3641,40 +3695,59 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 # "Username must be set first": gõ lại mật khẩu vào ô ngay dưới nhãn Password.
                 ok = type_below_label("=Password", password, log, state)
             else:
+                # Trong app Roblox, bước sau là bấm nút (Create Account): gõ mật khẩu xong đưa chuột
+                # bấm nút đó luôn. Không làm khi đang gõ lại tên (phải chờ đọc lỗi tên trước) hay
+                # trên web (sau mật khẩu còn kiểm tra ô tên).
+                nxt = steps[i + 1] if i + 1 < len(steps) else None
+                ahead = (nxt[1] if nxt and nxt[0] == "click" and len(nxt) > 1
+                         and not state.get("retyping") and not state.get("window") else None)
                 ok = ocr_find_and_type(step[1], password, timeout, log, dry_run, state,
-                                       secret=True)
+                                       secret=True, then_click=ahead)
             name = state.get("last_name")
             if ok and not dry_run and state.get("window") and "user_step" in state and name:
                 # Trên web: ô tên phải vẫn còn đúng tên (mật khẩu có thể bị gõ nhầm vào ô tên
                 # nếu cú bấm vào ô Password không ăn). Sai thì làm lại từ bước gõ tên.
                 ok = _fix_login_fields(name, password, steps[state["user_step"]][1], step[1],
                                        timeout, log, state)
-            # Gõ lại tên: chờ lâu hơn chút cho lỗi của tên cũ kịp biến mất.
-            retype = bool(state.get("retyping"))
-            if ok and name_taken(delay=1.0 if retype else 0.2, wait=1.5 if retype else 1.0):
+            # Gõ mật khẩu xong là bấm Create Account luôn, KHÔNG đứng chờ đọc lỗi tên ở đây: nút
+            # Create Account bị khoá khi tên lỗi (bấm cũng vô hại), lỗi tên được bắt ở bước bấm
+            # (bấm không được) hoặc bước chờ tạo xong ngay sau đó (có canh USERNAME_ERRORS).
+            # Riêng lúc gõ lại tên: lỗi của tên cũ còn hiện một lúc, phải kiểm tra ở đây (chờ lỗi
+            # cũ biến mất) để bước sau không tưởng nhầm tên mới cũng bị lỗi.
+            if ok and state.get("retyping") and name_taken(delay=1.0, wait=1.5):
                 ok = False
         else:
-            # Còn chờ kết quả kiểm tra tên: đọc lỗi tên trước khi bấm (nút Create Account bị
-            # khoá khi tên lỗi, bấm cũng vô ích) và sau khi bấm không được.
-            if state.get("check_name") and name_taken(delay=0, wait=0):
-                ok = False
-            else:
-                if state.pop("retyping", False):
-                    # Đã lăn lên đầu form để gõ lại tên: lăn xuống lại cho thấy nút bấm.
-                    wheel_form(state, up=False)
-                ok = ocr_find_and_click(step[1], timeout, mode, log, dry_run, state)
-                expect = _expected_after(steps, i)
-                if ok and expect and not dry_run:
-                    ok = _confirm_click(step[1], expect, timeout, mode, log, state)
-                if not ok and state.get("check_name"):
-                    name_taken(delay=0, wait=1.0)
-                if not ok and not dry_run and "user_step" in state and "url_step" in state \
-                        and i - state["user_step"] <= 2:
-                    # Bấm đăng nhập mà không vào được (nút còn mờ do ô trống/sai, sai mật
-                    # khẩu...): làm lại từ bước mở trang đăng nhập (trang mới, ô trống).
-                    log("Đăng nhập web không thành công: làm lại từ bước mở web.")
-                    save_debug(capture_window(_target_window(state)), "login-failed", log)
-                    state["fail_at"] = state["url_step"]
+            # Bấm luôn, không đọc lỗi tên trước (đỡ một lượt OCR). Còn chờ kết quả kiểm tra tên
+            # thì đọc lỗi tên khi bấm không được; bấm được thì bước chờ sau đó canh lỗi tên.
+            if state.pop("clicked_ahead", None) == step[1]:
+                # Đã bấm nút này ngay khi gõ xong mật khẩu (bước trước): không bấm lại.
+                log(f"Đã bấm '{step[1]}' ngay sau khi gõ mật khẩu.")
+                state.pop("last_screen", None)
+                continue
+            known = None
+            last = state.pop("last_screen", None)
+            if state.pop("retyping", False):
+                # Đã lăn lên đầu form để gõ lại tên: lăn xuống lại cho thấy nút bấm.
+                wheel_form(state, up=False)
+                last = None  # form vừa lăn: vị trí cũ không còn đúng
+            if last and _now() - last[2] < 2.0:
+                # Bước trước (gõ mật khẩu) vừa đọc màn hình: thấy nút trong đó thì bấm luôn.
+                p = find_text(last[1], step[1])
+                if p:
+                    known = (last[0], p)
+            ok = ocr_find_and_click(step[1], timeout, mode, log, dry_run, state, known=known)
+            expect = _expected_after(steps, i)
+            if ok and expect and not dry_run:
+                ok = _confirm_click(step[1], expect, timeout, mode, log, state)
+            if not ok and state.get("check_name"):
+                name_taken(delay=0, wait=1.0)
+            if not ok and not dry_run and "user_step" in state and "url_step" in state \
+                    and i - state["user_step"] <= 2:
+                # Bấm đăng nhập mà không vào được (nút còn mờ do ô trống/sai, sai mật
+                # khẩu...): làm lại từ bước mở trang đăng nhập (trang mới, ô trống).
+                log("Đăng nhập web không thành công: làm lại từ bước mở web.")
+                save_debug(capture_window(_target_window(state)), "login-failed", log)
+                state["fail_at"] = state["url_step"]
         if not ok:
             info["failed_step"] = state.pop("fail_at", i)
             break

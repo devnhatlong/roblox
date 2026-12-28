@@ -2272,6 +2272,10 @@ def mark_name_used(path, name):
         f.write(name + "\n")
 
 
+# Gõ xong vào ô: đọc lại tối đa bấy nhiêu giây chờ chữ gợi ý trong ô biến mất (ô có lúc vẽ chậm).
+TYPE_CHECK_WAIT = 2.0
+
+
 def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=None,
                       secret=False):
     """Tìm ô có chữ gợi ý `text` (vd "Don't use your real name"), bấm vào rồi gõ `value`.
@@ -2291,37 +2295,58 @@ def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=N
 
     on_web = bool((state or {}).get("window"))
 
-    def locate():
-        """Chờ form đứng yên rồi tìm lại ô: sau khi gõ tên, Roblox kiểm tra tên rồi hiện dòng
-        "Try: ..." làm form bị đẩy xuống, bấm theo tọa độ cũ sẽ trượt khỏi ô."""
+    def locate(quiet):
+        """Chờ form đứng yên rồi tìm lại ô: sau khi gõ tên, Roblox kiểm tra tên (mất ~1-2 giây)
+        rồi có thể hiện dòng "Try: ..." làm form bị đẩy xuống, bấm theo tọa độ cũ sẽ trượt."""
         try:
-            wait_screen_stable(hwnd, quiet=0.6, timeout=4)
+            wait_screen_stable(hwnd, quiet=quiet, timeout=4)
             lines = read_lines(capture_window(hwnd))
         except RuntimeError:
             return None
         return find_text(lines, text)
 
+    def is_moved(p):
+        return p and (abs(p[0] - pos[0]) > 5 or abs(p[1] - pos[1]) > 5)
+
+    def check_typed():
+        """Đọc lại ô sau khi gõ, trong tối đa TYPE_CHECK_WAIT giây (ô có lúc vẽ lại chậm).
+        Trả về (True, _) nếu đã gõ; (False, "moved") nếu chữ gợi ý đổi chỗ = form bị đẩy, cú bấm
+        trượt; (False, "still") nếu chữ gợi ý vẫn nằm nguyên chỗ cũ tới hết giờ."""
+        end = _now() + TYPE_CHECK_WAIT
+        while True:
+            try:
+                lines = read_lines(capture_window(hwnd))
+            except RuntimeError:
+                lines = []
+            after = find_text(lines, text)
+            if (not secret and find_text(lines, value)) or not after:
+                return True, None
+            if is_moved(after):
+                # Trên web: chữ gợi ý còn đó nhưng ở chỗ khác là dòng khác trùng chữ (vd nhãn
+                # "Username, email, or phone" phía trên ô), chữ gợi ý trong ô đã mất = đã gõ.
+                # Trong app Roblox: chữ gợi ý đổi chỗ là do form bị đẩy, cú bấm đã trượt.
+                return (True, None) if on_web else (False, "moved")
+            if _now() >= end:
+                return False, "still"
+            _sleep(0.3)
+
     # Coi là gõ được nếu đọc thấy chữ đã gõ trong ô, hoặc chữ gợi ý `text` đã biến mất
     # (ô mật khẩu chỉ hiện dấu chấm nên chỉ dựa vào cách thứ hai).
     for attempt in range(1, 4):
-        pos = locate() or pos
+        # Lần đầu chờ form đứng yên lâu hơn: Roblox đang kiểm tra tên vừa gõ, form có thể còn đổi.
+        pos = locate(1.0 if attempt == 1 else 0.6) or pos
         click_foreground(hwnd, *pos, then=do_type)
         _sleep(0.3)
-        try:
-            wait_screen_stable(hwnd, quiet=0.4, timeout=3)
-            lines = read_lines(capture_window(hwnd))
-        except RuntimeError:
-            lines = []
-        after = find_text(lines, text)
-        # Trên web: chữ gợi ý `text` còn đó nhưng ở chỗ khác là dòng khác trùng chữ (vd nhãn
-        # "Username, email, or phone" phía trên ô), chữ gợi ý trong ô đã mất = đã gõ.
-        # Trong app Roblox KHÔNG dùng cách này: chữ gợi ý đổi chỗ thường là do form bị đẩy
-        # (dòng "Try: ..."), cú bấm đã trượt và chưa gõ được gì.
-        moved = on_web and after and (abs(after[0] - pos[0]) > 5 or abs(after[1] - pos[1]) > 5)
-        if (not secret and find_text(lines, value)) or not after or moved:
+        typed, why = check_typed()
+        if typed:
             log(f"Đã gõ '{shown}' vào ô '{text}'.")
             return True
-        log(f"Lần {attempt}: chưa thấy chữ trong ô (vẫn còn chữ gợi ý '{text}'), thử lại...")
+        if why == "moved":
+            log(f"Lần {attempt}: form bị đẩy lúc bấm (chữ gợi ý '{text}' đổi chỗ), bấm trượt: "
+                "tìm lại ô rồi gõ lại...")
+        else:
+            log(f"Lần {attempt}: sau {TYPE_CHECK_WAIT:g}s vẫn còn chữ gợi ý '{text}' trong ô, "
+                "gõ lại...")
     log(f"Không gõ được vào ô '{text}'.")
     return False
 

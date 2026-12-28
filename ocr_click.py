@@ -1858,6 +1858,11 @@ def _wait_screen_change(hwnd, before, timeout, threshold=0.01):
 
 # Bước --scroll-down lăn liền một loạt bấy nhiêu nấc rồi mới đọc chữ (lăn nhanh xuống cuối).
 FAST_SCROLL_NOTCHES = 25
+# Mọi chỗ lăn chọn năm: lăn nhanh một lượt liền bấy nhiêu nấc.
+YEAR_SCROLL_NOTCHES = 13
+# True: bước chọn năm chỉ lăn LÊN đúng YEAR_SCROLL_NOTCHES nấc một lần rồi đi tiếp, không dò tìm
+# năm cần chọn. False: dò tới đúng năm (cách cũ, mỗi lượt tối đa YEAR_SCROLL_NOTCHES nấc).
+YEAR_FIXED_SCROLL = True
 
 
 def _safe_notches(lines, target, notches):
@@ -1978,6 +1983,7 @@ def fill_empty_birthday(timeout=30, log=print, state=None, max_notches=6):
         for direction, label in ((-1, "xuống"), (1, "lên")):
             for _ in range(max_notches):
                 CONTROL.check()
+                # Lăn từng nấc tới khi cột có giá trị (cột năm: bước chọn năm sau đó mới lăn nhanh).
                 _send_wheel(direction)
                 _sleep(0.3)
                 # Bánh xe còn trôi sau khi lăn: chờ đứng yên rồi mới đọc.
@@ -2007,8 +2013,9 @@ def fill_empty_birthday(timeout=30, log=print, state=None, max_notches=6):
     return best or (x_year, y_sel)
 
 
-# Chọn năm: lăn tối đa bấy nhiêu nấc một lượt rồi mới đọc lại năm.
-MAX_YEAR_JUMP = 12
+# Chọn năm: lăn tối đa bấy nhiêu nấc một lượt rồi mới đọc lại năm (gần tới năm cần chọn thì
+# chỉ lăn đúng số nấc còn thiếu để không vượt quá).
+MAX_YEAR_JUMP = YEAR_SCROLL_NOTCHES
 
 
 def ocr_select_birth_year(anchor, target, timeout=30, log=print, dry_run=False,
@@ -2043,6 +2050,22 @@ def ocr_select_birth_year(anchor, target, timeout=30, log=print, dry_run=False,
             _sleep(0.3)
         return None
 
+    if YEAR_FIXED_SCROLL:
+        # Không dò tìm năm `goal` nữa: để chuột ở cột năm, lăn LÊN (lên = năm cũ hơn) liền
+        # YEAR_SCROLL_NOTCHES nấc một lượt rồi đi tiếp. Năm đọc được chỉ để ghi log.
+        before = read_selected(None if at else img)
+        move_mouse_to(hwnd, year_x, year_y)
+        _sleep(0.2)
+        for n in range(YEAR_SCROLL_NOTCHES):
+            _send_wheel(1)
+            if n < YEAR_SCROLL_NOTCHES - 1:
+                _sleep(0.01)
+        after = read_selected()
+        log(f"Lăn lên {YEAR_SCROLL_NOTCHES} nấc ở cột năm: {before or '?'} -> {after or '?'}.")
+        if after is not None and after > goal + 1:
+            log(f"⚠ Năm {after} còn mới hơn {goal}: tăng YEAR_SCROLL_NOTCHES nếu cần năm cũ hơn.")
+        return True
+
     current = read_selected(None if at else img)
     if current is None:
         log("Không đọc được năm đang chọn ở hàng giữa.")
@@ -2067,7 +2090,7 @@ def ocr_select_birth_year(anchor, target, timeout=30, log=print, dry_run=False,
         for n in range(abs(k)):
             _send_wheel(1 if k > 0 else -1)
             if n < abs(k) - 1:
-                _sleep(0.03)
+                _sleep(0.01)
         sent += abs(k)
         _sleep(0.2)
         current = read_selected()
@@ -2133,6 +2156,10 @@ def ocr_scroll_to(anchor, target, timeout=30, log=print, dry_run=False, state=No
         return True
     move_mouse_to(hwnd, *pos)
     up = direction == "up"
+    if target.isdigit() and notches <= 1:
+        # Lăn tới một năm: mặc định lăn nhanh YEAR_SCROLL_NOTCHES nấc/lượt (_safe_notches giảm
+        # dần khi gần tới năm cần tìm để không vượt quá).
+        notches = YEAR_SCROLL_NOTCHES
     log(f"Đã để chuột tại '{anchor}', lăn {'lên' if up else 'xuống'} tới '{target}'...")
     for _ in range(max_scrolls):
         found = find_text(lines, target)
@@ -2262,23 +2289,39 @@ def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=N
         clear_field()
         type_text(value)
 
+    on_web = bool((state or {}).get("window"))
+
+    def locate():
+        """Chờ form đứng yên rồi tìm lại ô: sau khi gõ tên, Roblox kiểm tra tên rồi hiện dòng
+        "Try: ..." làm form bị đẩy xuống, bấm theo tọa độ cũ sẽ trượt khỏi ô."""
+        try:
+            wait_screen_stable(hwnd, quiet=0.6, timeout=4)
+            lines = read_lines(capture_window(hwnd))
+        except RuntimeError:
+            return None
+        return find_text(lines, text)
+
     # Coi là gõ được nếu đọc thấy chữ đã gõ trong ô, hoặc chữ gợi ý `text` đã biến mất
     # (ô mật khẩu chỉ hiện dấu chấm nên chỉ dựa vào cách thứ hai).
     for attempt in range(1, 4):
+        pos = locate() or pos
         click_foreground(hwnd, *pos, then=do_type)
         _sleep(0.3)
         try:
+            wait_screen_stable(hwnd, quiet=0.4, timeout=3)
             lines = read_lines(capture_window(hwnd))
         except RuntimeError:
             lines = []
-        # Chữ gợi ý `text` còn đó nhưng ở chỗ khác: đó là dòng khác trùng chữ (vd nhãn
-        # "Username, email, or phone" phía trên ô), chữ gợi ý trong ô đã mất = đã gõ.
         after = find_text(lines, text)
-        moved = after and (abs(after[0] - pos[0]) > 5 or abs(after[1] - pos[1]) > 5)
+        # Trên web: chữ gợi ý `text` còn đó nhưng ở chỗ khác là dòng khác trùng chữ (vd nhãn
+        # "Username, email, or phone" phía trên ô), chữ gợi ý trong ô đã mất = đã gõ.
+        # Trong app Roblox KHÔNG dùng cách này: chữ gợi ý đổi chỗ thường là do form bị đẩy
+        # (dòng "Try: ..."), cú bấm đã trượt và chưa gõ được gì.
+        moved = on_web and after and (abs(after[0] - pos[0]) > 5 or abs(after[1] - pos[1]) > 5)
         if (not secret and find_text(lines, value)) or not after or moved:
             log(f"Đã gõ '{shown}' vào ô '{text}'.")
             return True
-        log(f"Lần {attempt}: chưa thấy chữ trong ô, thử lại...")
+        log(f"Lần {attempt}: chưa thấy chữ trong ô (vẫn còn chữ gợi ý '{text}'), thử lại...")
     log(f"Không gõ được vào ô '{text}'.")
     return False
 
@@ -2800,13 +2843,8 @@ HUMAN_RESTARTS = 5
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
 SW_RESTORE = 9
-
-def _now() -> float:
-    return time.monotonic()
-
-
-def _sleep(seconds: float) -> None:
-    time.sleep(max(0.0, seconds))
+# _now/_sleep: dùng bản định nghĩa ở đầu file (có nghe lệnh tạm dừng/dừng của CONTROL). Không
+# định nghĩa lại ở đây: định nghĩa lại sẽ ghi đè cho CẢ module, bấm Dừng không còn tác dụng.
 
 
 def _beep(kind: Optional[int] = None) -> None:

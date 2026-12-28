@@ -1105,23 +1105,73 @@ def open_settings(timeout=30, mode="foreground", log=print, dry_run=False, state
     state = state if state is not None else {}
     if dry_run:
         return True
-    if wait_for_any(["=More"], MORE_WAIT, lambda *_: None, state):
-        if not ocr_find_and_click("=More", timeout, mode, log, False, state):
+
+    def screen():
+        hwnd = _target_window(state)
+        if not hwnd:
+            return None, []
+        try:
+            img = capture_window(hwnd)
+        except RuntimeError:
+            return hwnd, []
+        if is_blank(img):
+            return hwnd, []
+        # Một lượt OCR (không đọc phóng to: bản phóng to cắt bỏ 1/6 bên trái, đúng chỗ thanh bên).
+        return hwnd, read_lines(img)
+
+    def via_more(hwnd, pos):
+        if not ocr_find_and_click("=More", timeout, mode, log, False, state,
+                                  known=(hwnd, pos) if pos else None):
             return False
         if not ocr_scroll_to("=Marketplace", "=Settings", timeout, log, False, state,
                              direction="down", notches=4):
             return False
         return ocr_find_and_click("=Settings", timeout, mode, log, False, state)
+
+    def via_menu():
+        # Bước dismiss_popups ngay trước đã tắt popup: không chờ popup thêm lần nữa.
+        if not click_menu_button(timeout, log, False, state, popup_wait=0):
+            return False
+        # Dòng "Settings" trong bảng menu có thể kèm số thông báo ("Settings 1"): nhận cả dòng có
+        # chứa. Thấy thì bấm luôn theo ảnh vừa đọc, không đọc lại.
+        end = _now() + 5
+        while True:
+            hwnd, lines = screen()
+            for t in ("=Settings", "Settings"):
+                pos = find_text(lines, t)
+                if pos:
+                    return ocr_find_and_click(t, timeout, mode, log, False, state, known=(hwnd, pos))
+            if _now() >= end:
+                log("Bảng menu đã mở nhưng không thấy 'Settings'.")
+                return False
+            _sleep(0.3)
+
+    # Đọc màn hình là biết kiểu giao diện, không đứng chờ "More" đủ MORE_WAIT giây: thấy "More" ->
+    # đường More; thấy thanh bên (chữ "Home") mà 2 lần đọc liền đều không có "More" -> menu ☰ luôn.
+    # Chỉ chờ tiếp khi màn hình chưa tải xong (chưa thấy cả hai).
+    end = _now() + MORE_WAIT
+    home_only = 0
+    while True:
+        CONTROL.check()
+        hwnd, lines = screen()
+        more = find_text(lines, "=More")
+        if more:
+            log("Thấy mục 'More' ở thanh bên trái: More -> Settings.")
+            return via_more(hwnd, more)
+        home_only = home_only + 1 if find_text(lines, "=Home") else 0
+        if home_only >= 2 or _now() >= end:
+            break
+        _sleep(0.3)
     log("Không thấy mục 'More' ở thanh bên trái: mở menu ☰ để vào Settings.")
-    # Bước dismiss_popups ngay trước đã tắt popup: không chờ popup thêm lần nữa.
-    if not click_menu_button(timeout, log, False, state, popup_wait=0):
-        return False
-    # Dòng "Settings" trong bảng menu có thể kèm số thông báo ("Settings 1"): nhận cả dòng có chứa.
-    found = wait_for_any(["=Settings", "Settings"], 5, lambda *_: None, state)
-    if not found:
-        log("Bảng menu đã mở nhưng không thấy 'Settings'.")
-        return False
-    return ocr_find_and_click(found, timeout, mode, log, False, state)
+    if via_menu():
+        return True
+    # Đọc sót "More" (giao diện có More nhưng không có ☰): thử đường More.
+    hwnd, lines = screen()
+    more = find_text(lines, "=More")
+    if more:
+        log("Không vào được bằng menu ☰ nhưng có mục 'More': thử More -> Settings.")
+        return via_more(hwnd, more)
+    return False
 
 
 def find_close_button(img, box, bright=200, dark=120):

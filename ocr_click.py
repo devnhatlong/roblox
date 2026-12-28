@@ -184,12 +184,9 @@ V3_FLOW = DEFAULT_FLOW[:8] + [
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),                                # popup "Are you sure?"
     ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
-    # Bấm dấu X của CỬA SỔ app Roblox (không kill, không vào More -> Log Out), rồi mở lại CHỈ bản
-    # Microsoft Store (không mở Roblox Player cài từ web). Bản chạy ngầm ở khay được chờ sẵn sàng
-    # trước khi mở lại (reopen_roblox_keep_background).
-    # Cách cũ (đăng xuất trong app, không tắt game): thay 2 bước dưới bằng ("sign_out_store",).
-    ("close_window",),
-    ("reopen_roblox",),
+    # Sau khi đã log out all: đăng xuất ngay trong app (sign_out_store): bấm dấu X góc trên-trái,
+    # More, lăn xuống cuối rồi bấm Log Out / Exit. Nếu bước nào không được thì tự kill Roblox và mở lại.
+    ("sign_out_store",),
     ("wait", "Create Account", "90"),
 ]
 
@@ -989,9 +986,16 @@ def sign_out_store(log=print, dry_run=False, state=None):
     # 1) Đóng trang web Security (nếu còn mở): dấu X góc trên-trái, cùng hàng với tiêu đề "Security".
     close_security_web(log, False, state)
 
-    # 2) Bấm "More" ở thanh bên trái.
-    if not ocr_find_and_click("=More", 10, "foreground", log, False, state, retries=2):
-        return fallback("không bấm được 'More'")
+    # 2) Bấm "More" ở thanh bên trái. Không có "More" thì bấm menu ☰ góc trên-trái (như bước
+    # dismiss_popups / open_settings).
+    _, lines = screen()
+    if find_text(lines, "=More"):
+        opened, how = ocr_find_and_click("=More", 10, "foreground", log, False, state, retries=2), "More"
+    else:
+        log("Không thấy 'More': mở menu ☰.")
+        opened, how = click_menu_button(10, log, False, state, popup_wait=0), "menu ☰"
+    if not opened:
+        return fallback(f"không bấm được '{how}'")
 
     # 3) Lăn trang More xuống cuối: chuột ở giữa cửa sổ, lăn tới khi thấy nút "Exit".
     if not ocr_scroll_to("", STORE_MORE_BOTTOM, 10, log, False, state, max_scrolls=15,

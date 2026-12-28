@@ -1859,7 +1859,7 @@ def _wait_screen_change(hwnd, before, timeout, threshold=0.01):
 # Bước --scroll-down lăn liền một loạt bấy nhiêu nấc rồi mới đọc chữ (lăn nhanh xuống cuối).
 FAST_SCROLL_NOTCHES = 25
 # Mọi chỗ lăn chọn năm: lăn nhanh một lượt liền bấy nhiêu nấc.
-YEAR_SCROLL_NOTCHES = 13
+YEAR_SCROLL_NOTCHES = 15
 # True: bước chọn năm chỉ lăn LÊN đúng YEAR_SCROLL_NOTCHES nấc một lần rồi đi tiếp, không dò tìm
 # năm cần chọn. False: dò tới đúng năm (cách cũ, mỗi lượt tối đa YEAR_SCROLL_NOTCHES nấc).
 YEAR_FIXED_SCROLL = True

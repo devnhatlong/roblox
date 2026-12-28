@@ -59,7 +59,13 @@
       "Bash(python -c \"import ocr_click as c; print\\(c.YEAR_SCROLL_NOTCHES, c.MAX_YEAR_JUMP\\)\")",
       "Bash(PYTHONIOENCODING=utf-8 python -)",
       "Bash(PYTHONIOENCODING=utf-8 python -c \"import ocr_click as c; [print\\(i+1, s\\) for i,s in enumerate\\(c.V3_FLOW\\) if i>=13]\")",
-      "Bash(PYTHONIOENCODING=utf-8 python -c \"import ocr_click as c; [print\\(i+1, s\\) for i,s in enumerate\\(c.V3_FLOW\\) if i>=14]; import app; print\\('create_step', app.create_step\\(c.V3_FLOW\\), 'cookie_step', app.cookie_step\\(c.V3_FLOW\\)\\)\")"
+      "Bash(PYTHONIOENCODING=utf-8 python -c \"import ocr_click as c; [print\\(i+1, s\\) for i,s in enumerate\\(c.V3_FLOW\\) if i>=14]; import app; print\\('create_step', app.create_step\\(c.V3_FLOW\\), 'cookie_step', app.cookie_step\\(c.V3_FLOW\\)\\)\")",
+      "Bash(powershell -NoProfile -Command 'Get-CimInstance Win32_Process | Where-Object { $_.Name -match '\\\\''roblox|gamelaunch|gamingservicesui|windows10universal'\\\\'' } | Select-Object ProcessId,Name,CreationDate,CommandLine | Format-List')",
+      "Bash(PYTHONIOENCODING=utf-8 python -c \"import ocr_click as c; print\\('tray ready now:', c._tray_instance_ready\\(\\)\\)\")",
+      "Bash(powershell -NoProfile -Command \"Get-CimInstance Win32_Process -Filter \\\\\"Name='RobloxPlayerBeta.exe'\\\\\" | Select-Object ProcessId,CreationDate,ExecutablePath,CommandLine | Format-List\")",
+      "Bash(PYTHONIOENCODING=utf-8 python -c \"import ocr_click as c; print\\(c.find_roblox_player_exe\\(\\)\\); print\\(c.V3_FLOW[-3:]\\)\")",
+      "Bash(PYTHONIOENCODING=utf-8 timeout 60 python -)",
+      "Bash(python -m py_compile app.py)"
     ]
   }
 }

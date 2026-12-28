@@ -175,21 +175,22 @@ V2_FLOW = DEFAULT_FLOW[:8] + [
 # nên phải dò cột trống và lăn từng cột trước khi chọn năm.
 V3_FLOW = DEFAULT_FLOW[:8] + [
     ("dismiss_popups",),   # tắt popup quảng cáo (Dismiss / Not now / dấu X / bấm ra ngoài)
-    ("click", "=More"),    # mục "More" ở thanh bên trái
-    # để chuột tại ô Marketplace, lăn xuống mỗi lượt 4 nấc tới khi thấy ô Settings
-    ("scroll", "=Marketplace", "=Settings", "down", "4"),
-    ("click", "=Settings"),
+    # Vào Settings: có mục "More" ở thanh bên trái thì More -> lăn tới Settings; không có (vd Roblox
+    # Player) thì bấm menu ☰ -> Settings (open_settings).
+    ("open_settings",),
     ("click", "=Security"),
     ("wait", "Enhanced protection|Two-step verification", "60"),
     ("scroll", "Enhanced protection", "Log Out of All Other Sessions", "down", "4"),
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),                                # popup "Are you sure?"
     ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
-    # ĐANG THỬ: bấm dấu X của CỬA SỔ app Roblox (không kill, không vào More -> Log Out), rồi mở lại:
-    # bản chạy ngầm còn giữ nên mở lại vào thẳng màn Create Account (đã thử tay).
+    # ĐANG THỬ: bấm dấu X của CỬA SỔ app Roblox (không kill, không vào More -> Log Out), rồi mở
+    # "Roblox Player" (bản cài từ web, như người dùng mở tay từ menu Start): không đi qua Gaming
+    # Services nên vào thẳng màn Create Account. ("reopen_roblox",) không có "player" = mở lại bản
+    # Store (bị "Launching game..." / "already running" vì bản Store còn chạy ngầm ở khay).
     # Cách cũ (đăng xuất trong app, không tắt game): thay 2 bước dưới bằng ("sign_out_store",).
     ("close_window",),
-    ("reopen_roblox",),
+    ("reopen_roblox", "player"),
     ("wait", "Create Account", "90"),
 ]
 
@@ -204,9 +205,7 @@ V3_FLOW = DEFAULT_FLOW[:8] + [
 V4_FLOW = DEFAULT_FLOW[:8] + [
     ("dismiss_popups",),
     # Vào Security: WebView2 spawn (mở cổng debug) + tài khoản đã đăng nhập -> cookie sống trong bộ nhớ.
-    ("click", "=More"),
-    ("scroll", "=Marketplace", "=Settings", "down", "4"),
-    ("click", "=Settings"),
+    ("open_settings",),        # More -> Settings, hoặc menu ☰ -> Settings
     ("click", "=Security"),
     ("wait", "Enhanced protection|Two-step verification", "60"),  # chờ trang web load xong
     ("save_cookie_cdp",),      # ← LẤY COOKIE qua CDP (trang còn mở cũng được), TRƯỚC log-out-all
@@ -1089,6 +1088,38 @@ def click_menu_button(timeout=30, log=print, dry_run=False, state=None, tries=4)
     return False
 
 
+# Chờ mục "More" ở thanh bên trái hiện ra tối đa bấy nhiêu giây; không có thì mở menu ☰.
+MORE_WAIT = 6
+
+
+def open_settings(timeout=30, mode="foreground", log=print, dry_run=False, state=None):
+    """Mở trang Settings của app Roblox. Có 2 kiểu giao diện:
+      - thanh bên trái có mục "More": bấm More -> lăn xuống tới "Settings" -> bấm Settings;
+      - không có "More" (thanh bên chỉ có Home / Charts / Avatar / Chat, vd Roblox Player): bấm
+        nút menu ☰ góc trên-trái -> bảng menu mở ra (Friends, Communities, ..., Settings) -> bấm
+        Settings.
+    Bước sau (bấm "Security"...) như nhau. Trả về True nếu đã bấm Settings."""
+    state = state if state is not None else {}
+    if dry_run:
+        return True
+    if wait_for_any(["=More"], MORE_WAIT, lambda *_: None, state):
+        if not ocr_find_and_click("=More", timeout, mode, log, False, state):
+            return False
+        if not ocr_scroll_to("=Marketplace", "=Settings", timeout, log, False, state,
+                             direction="down", notches=4):
+            return False
+        return ocr_find_and_click("=Settings", timeout, mode, log, False, state)
+    log("Không thấy mục 'More' ở thanh bên trái: mở menu ☰ để vào Settings.")
+    if not click_menu_button(timeout, log, False, state):
+        return False
+    # Dòng "Settings" trong bảng menu có thể kèm số thông báo ("Settings 1"): nhận cả dòng có chứa.
+    found = wait_for_any(["=Settings", "Settings"], 5, lambda *_: None, state)
+    if not found:
+        log("Bảng menu đã mở nhưng không thấy 'Settings'.")
+        return False
+    return ocr_find_and_click(found, timeout, mode, log, False, state)
+
+
 def find_close_button(img, box, bright=200, dark=120):
     """Tìm dấu X ở góc trên-phải của hộp thoại nền sáng có chứa dòng chữ `box` (x, y, w, h).
     Dò mép trái/phải/trên của hộp thoại từ dòng chữ, rồi lấy tâm các điểm tối ở góc
@@ -1462,6 +1493,11 @@ def _target_window(state):
     return find_roblox_window()
 
 
+# Không thấy cửa sổ Roblox mà còn tiến trình Roblox: chờ bấy nhiêu giây cho cửa sổ hiện ra trước khi
+# tự mở lại (mở lại sẽ tắt hẳn bản không có cửa sổ).
+WINDOW_GRACE = 10.0
+
+
 def wait_for_text(text, timeout, log=print, state=None):
     """Chờ tối đa `timeout` giây cho chữ `text` xuất hiện trong cửa sổ Roblox.
     Nếu Roblox đang thu nhỏ thì khôi phục (không lấy focus) và ghi state["restored"] = True.
@@ -1476,10 +1512,29 @@ def wait_for_text(text, timeout, log=print, state=None):
         hwnd = _target_window(state)
         if not hwnd:
             if not state.get("window") and not state.get("launched"):
-                # Roblox chưa mở: tự mở một lần (tắt hẳn bản chạy ngầm nếu có, xử lý hộp lỗi
-                # "already running") rồi chờ lâu hơn cho nó khởi động.
                 state["launched"] = True
-                open_roblox_and_wait(log)
+                # Còn tiến trình Roblox chạy mà chưa thấy cửa sổ: có thể cửa sổ vừa tạo lại / đang
+                # hiện (vd Roblox Player vừa mở xong). Chờ thêm một lúc trước khi tự mở (open_roblox
+                # _and_wait sẽ TẮT HẲN bản không có cửa sổ), để không tắt nhầm Roblox đang chạy tốt.
+                if _roblox_pids():
+                    names = sorted({_process_path(p) or str(p) for p in _roblox_pids()})
+                    log(f"Chưa thấy cửa sổ Roblox nhưng còn tiến trình Roblox ({'; '.join(names)}): "
+                        f"chờ tối đa {WINDOW_GRACE:g} giây cho cửa sổ hiện ra...")
+                    grace = _now() + WINDOW_GRACE
+                    while _now() < grace and not _target_window(state):
+                        _sleep(0.5)
+                    if _target_window(state):
+                        log("Cửa sổ Roblox đã hiện ra.")
+                        continue
+                if _last_reopen == "player":
+                    # Đang chạy trên Roblox Player (bước reopen_roblox "player"): mở lại Roblox
+                    # Player, không tắt gì và không mở bản Store.
+                    log("Chưa thấy cửa sổ Roblox: mở lại Roblox Player (không tắt tiến trình nào).")
+                    reopen_roblox_player(log)
+                else:
+                    # Roblox chưa mở: tự mở một lần (tắt hẳn bản chạy ngầm nếu có, xử lý hộp lỗi
+                    # "already running") rồi chờ lâu hơn cho nó khởi động.
+                    open_roblox_and_wait(log)
                 deadline = max(deadline, _now() + LAUNCH_WAIT)
             elif not state.get("warned_wait"):
                 log("Đang chờ cửa sổ Roblox hiện ra...")
@@ -1627,28 +1682,68 @@ WM_CLOSE = 0x0010
 WM_SYSCOMMAND, SC_CLOSE = 0x0112, 0xF060
 
 
+DWMWA_CAPTION_BUTTON_BOUNDS, DWMWA_EXTENDED_FRAME_BOUNDS = 5, 9
+
+
+def _close_button_screen_pos(hwnd):
+    """Tọa độ màn hình (x, y) của nút X trên thanh tiêu đề cửa sổ `hwnd`. Lấy vùng các nút tiêu đề
+    (thu nhỏ / phóng to / X) từ DWM: nút X là 1/3 bên phải của vùng đó. Không lấy được thì tính
+    theo góc trên-phải của khung cửa sổ (nút X rộng ~46px, thanh tiêu đề cao ~32px ở 100%)."""
+    dwm = ctypes.windll.dwmapi
+    r = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(r))
+    b = wintypes.RECT()
+    if dwm.DwmGetWindowAttribute(hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, ctypes.byref(b),
+                                 ctypes.sizeof(b)) == 0 and b.right - b.left > 0:
+        w = (b.right - b.left) / 3
+        x, y = int(r.left + b.right - w / 2), int(r.top + (b.top + b.bottom) / 2)
+        # Chỉ tin khi điểm đó nằm trong dải trên cùng của cửa sổ (thanh tiêu đề).
+        if r.left < x < r.right and r.top <= y < r.top + 120:
+            return x, y
+    f = wintypes.RECT()
+    if dwm.DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(f),
+                                 ctypes.sizeof(f)) != 0:
+        f = r
+    try:
+        s = user32.GetDpiForWindow(hwnd) / 96
+    except Exception:
+        s = 1.0
+    return int(f.right - 23 * s), int(f.top + 16 * s)
+
+
 def close_roblox_window(log=print, timeout=10):
-    """Bấm dấu X của cửa sổ Roblox (như người dùng bấm tay): KHÔNG kill tiến trình. Bản Microsoft
-    Store khi đóng cửa sổ sẽ còn một bản chạy ngầm ở khay; mở lại lúc đó vào thẳng màn hình
-    Create Account rất nhanh (đã thử tay). Trả về True nếu cửa sổ đã tắt."""
+    """Rê chuột thật tới dấu X trên thanh tiêu đề cửa sổ Roblox rồi bấm (y như người dùng bấm tay):
+    KHÔNG kill tiến trình, KHÔNG gửi lệnh đóng cửa sổ. Gửi lệnh đóng (WM_CLOSE / SC_CLOSE) thì bản
+    Microsoft Store tự mở lại một bản chạy ngầm ở khay; bấm chuột thật vào X thì không (đã thử
+    tay). Trả về True nếu cửa sổ đã tắt."""
     hwnd = find_roblox_window()
     if not hwnd:
         log("Không thấy cửa sổ Roblox (đã tắt?).")
         return True
-    log("Bấm dấu X của cửa sổ Roblox (không kill tiến trình)...")
-    user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0)
-    deadline = _now() + timeout
-    sent_close = False
-    while _now() < deadline:
+    for attempt in range(1, 3):
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+        bring_to_front(hwnd)
         _sleep(0.3)
-        if not find_roblox_window():
-            log("Đã đóng cửa sổ Roblox.")
+        x, y = _close_button_screen_pos(hwnd)
+        log(f"Rê chuột tới dấu X của cửa sổ Roblox tại ({x}, {y}) rồi bấm (lần {attempt}).")
+        for i in range(6, -1, -1):
+            _send_mouse(0, x - i * 4, y + i * 2)
+            _sleep(0.015)
+        _sleep(0.25)  # chờ nút X đổi màu (hover) như bấm tay
+        _send_mouse(MOUSEEVENTF_LEFTDOWN)
+        _sleep(0.08)
+        _send_mouse(MOUSEEVENTF_LEFTUP)
+        deadline = _now() + timeout / 2
+        while _now() < deadline:
+            _sleep(0.3)
+            if not find_roblox_window():
+                log("Đã đóng cửa sổ Roblox.")
+                return True
+        hwnd = find_roblox_window()
+        if not hwnd:
             return True
-        if not sent_close and _now() > deadline - timeout / 2:
-            hw = find_roblox_window()
-            if hw:
-                user32.PostMessageW(hw, WM_CLOSE, 0, 0)
-            sent_close = True
+        log("Bấm X rồi mà cửa sổ Roblox chưa tắt.")
     log(f"Bấm X mà cửa sổ Roblox chưa tắt sau {timeout} giây.")
     return False
 
@@ -1656,16 +1751,91 @@ def close_roblox_window(log=print, timeout=10):
 # Bấm X xong chờ bấy nhiêu giây rồi mới mở lại (bấm tay cũng có khoảng nghỉ này; mở ngay thì
 # Microsoft Store hay báo "already running" vì cửa sổ vừa đóng chưa chuyển hẳn xuống chạy ngầm).
 REOPEN_DELAY = 3.0
+# Bước ("reopen_roblox", "player") ngay sau close_window: bấm X xong chờ bấy nhiêu giây rồi mới mở
+# Roblox Player.
+PLAYER_REOPEN_DELAY = 3.0
 # Mở lại bị báo lỗi khởi động: đóng hộp lỗi rồi mở lại, tối đa bấy nhiêu lần (KHÔNG kill gì cả).
 REOPEN_TRIES = 6
 
 
+# Bản đã mở lại gần nhất bằng bước reopen_roblox ("player" = Roblox Player cài từ web), để khi cần
+# tự mở lại (không thấy cửa sổ) thì mở đúng bản đó thay vì bản Store.
+_last_reopen = None
+
+
+def reopen_roblox_player(log=print):
+    """Mở bản Roblox Player cài từ web (...\\AppData\\Local\\Roblox\\Versions\\RobloxPlayerBeta.exe),
+    như người dùng mở "Roblox Player" trong menu Start. Bản này không đi qua Gaming Services nên
+    không có màn hình "Launching game..." hay lỗi "already running" (bản Store vẫn để chạy ngầm ở
+    khay, không đụng tới), mở là vào thẳng màn hình Create Account. Trả về HWND hoặc None."""
+    import subprocess
+    global _last_reopen
+    exe = find_roblox_player_exe()
+    if not exe:
+        log("Không tìm thấy Roblox Player (...\\AppData\\Local\\Roblox\\Versions\\"
+            "RobloxPlayerBeta.exe). Hãy cài Roblox Player từ roblox.com.")
+        return None
+    _last_reopen = "player"
+    start = _now()
+    log(f"Mở Roblox Player: {exe}")
+    subprocess.Popen([exe], cwd=os.path.dirname(exe))
+    deadline = _now() + LAUNCH_WAIT
+    while _now() < deadline:
+        hwnd = find_roblox_window()
+        if hwnd:
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if _is_player_path(_process_path(pid.value)):
+                log(f"Roblox Player đã mở sau {_now() - start:.1f} giây.")
+                return hwnd
+        _sleep(0.5)
+    log(f"Roblox Player không mở sau {LAUNCH_WAIT} giây.")
+    return None
+
+
+# Chờ bản chạy ngầm ở khay sẵn sàng tối đa bấy nhiêu giây trước khi mở lại.
+TRAY_READY_WAIT = 30.0
+
+
+def _tray_instance_ready():
+    """Bản Roblox chạy ngầm ở khay (RobloxPlayerBeta.exe --launch-to-tray, tự mở lại khi bấm X
+    cửa sổ) đã sẵn sàng chưa: đã tạo xong cửa sổ biểu tượng khay ("SystrayIcon") và cửa sổ nhận
+    lệnh mở của Gaming Services ("GDKActivationWindow"). Mở app lúc đó thì Gaming Services chỉ
+    đánh thức bản này (vào thẳng màn hình Create Account), không khởi động game lại từ đầu."""
+    pids = set(_roblox_pids())
+    if not pids:
+        return False
+    classes = set()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(hwnd, _):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in pids:
+            buf = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(hwnd, buf, 64)
+            classes.add(buf.value)
+        return True
+
+    user32.EnumWindows(cb, 0)
+    return {"SystrayIcon", "GDKActivationWindow"} <= classes
+
+
 def reopen_roblox_keep_background(log=print):
     """Mở lại Roblox sau close_roblox_window mà KHÔNG kill tiến trình nào (khác open_roblox_and_wait).
-    Bị báo lỗi khởi động ("already running"...) thì chỉ đóng hộp lỗi, chờ rồi mở lại.
-    Trả về HWND hoặc None."""
+    Trước khi mở, chờ bản chạy ngầm ở khay sẵn sàng (_tray_instance_ready) để Gaming Services đánh
+    thức nó thay vì khởi động game lại từ đầu (màn hình đen "Launching game..."). Bị báo lỗi khởi
+    động ("already running"...) thì chỉ đóng hộp lỗi, chờ rồi mở lại. Trả về HWND hoặc None."""
     start = _now()
-    _sleep(REOPEN_DELAY)
+    deadline = _now() + TRAY_READY_WAIT
+    while _now() < deadline and not _tray_instance_ready():
+        _sleep(0.5)
+    if _tray_instance_ready():
+        log(f"Bản Roblox chạy ngầm ở khay đã sẵn sàng sau {_now() - start:.1f} giây: mở lại.")
+        _sleep(1.0)  # thêm chút cho chắc (bấm tay cũng có khoảng nghỉ này)
+    else:
+        log(f"Sau {TRAY_READY_WAIT:g} giây chưa thấy bản chạy ngầm sẵn sàng: vẫn mở lại.")
+        _sleep(REOPEN_DELAY)
     for attempt in range(1, REOPEN_TRIES + 1):
         launch_roblox(log)
         deadline = _now() + LAUNCH_WAIT
@@ -2881,27 +3051,54 @@ def type_below_label(label, value, log=print, state=None):
 
 
 def retype_username_by_error(username, log=print, state=None):
-    """Tên vừa gõ bị báo lỗi: thấy dòng đỏ "There are errors with the username" là đủ để gõ tên
-    khác, không cần đọc lại tên cũ. Ô Username nằm giữa nhãn "Username" và dòng lỗi đó: bấm vào
-    giữa ô, xoá sạch rồi gõ `username`. Trả về True nếu đã gõ (chữ trong ô đổi sang tên mới),
-    None nếu không thấy dòng lỗi (người gọi dùng cách khác), False nếu gõ không được."""
+    """Tên vừa gõ bị báo lỗi ("There are errors with the username", "Username must be set first"
+    ...): gõ tên khác vào ô Username, không cần đọc lại tên cũ (OCR hay đọc nhầm, và các nút gợi ý
+    "Try: ..." ngay dưới có tên gần giống tên cũ, dò theo tên cũ dễ bấm nhầm vào đó). Tìm ô theo
+    nhãn "Username" (ô nằm ngay dưới nhãn), không đọc được nhãn thì theo dòng lỗi đỏ ngay dưới ô.
+    Bấm vào giữa ô, xoá sạch rồi gõ `username`. Trả về True nếu đã gõ (chữ trong ô đổi sang tên
+    mới), None nếu không thấy nhãn lẫn dòng lỗi (người gọi dùng cách khác), False nếu gõ không được."""
     hwnd = _target_window(state or {})
     if not hwnd:
         return None
-    try:
-        lines = read_lines(capture_window(hwnd))
-    except RuntimeError:
-        return None
-    err = find_text_box(lines, USERNAME_ERRORS[0])
-    if not err:
-        return None
-    ex, ey, ew, eh = err
-    label = find_text_box(lines, "=Username")
-    if label and label[1] < ey:
+    for look in range(3):
+        try:
+            lines = read_lines(capture_window(hwnd))
+        except RuntimeError:
+            return None
+        label = find_text_box(lines, "=Username")
+        err = find_text_box(lines, USERNAME_ERRORS[0])
+        if label or not err:
+            break
+        # Chỉ thấy dòng lỗi: ô Username ~48px ngay trên. Form lăn chưa tới đầu thì ô đó bị thanh
+        # tiêu đề "Create Account" che (bấm vào là trúng thanh tiêu đề): lăn lên thêm rồi đọc lại.
+        titles = [b for t, b in lines if _norm(t) == "createaccount" and b[1] < err[1]]
+        header_bottom = max((b[1] + b[3] for b in titles), default=0) + 30
+        if err[1] - 48 >= header_bottom:
+            break
+        if look == 2:
+            log("Ô Username bị thanh tiêu đề che, lăn lên vẫn không thấy nhãn 'Username'.")
+            return None
+        log("Ô Username bị thanh tiêu đề che: lăn lên thêm...")
+        wheel_form(state or {}, up=True, notches=5, until="=Username", tries=1)
+    if label:
+        # Ô Username nằm ngay dưới nhãn "Username": dòng chữ đầu tiên ngay dưới nhãn (cách < 80px,
+        # thẳng cột với nhãn) là chữ trong ô (tên cũ) -> bấm vào giữa dòng đó; dòng đó là dòng lỗi
+        # thì ô ở giữa nhãn và dòng lỗi; không có dòng nào thì ô cách nhãn ~48px.
         lx, ly, lw, lh = label
-        x, y = int(lx + 120), int((ly + lh + ey) / 2)
+        below = sorted((b for t, b in lines if b[1] > ly + lh and abs(b[0] - lx) < 60
+                        and b[1] - (ly + lh) < 80), key=lambda b: b[1])
+        first = below[0] if below else None
+        if first and not any(find_text([(t, b)], e) for t, b in lines if b == first
+                             for e in USERNAME_ERRORS):
+            x, y = int(lx + 120), int(first[1] + first[3] / 2)
+        elif first:
+            x, y = int(lx + 120), int((ly + lh + first[1]) / 2)
+        else:
+            x, y = int(lx + 120), int(ly + lh + 48)
+    elif err:
+        x, y = int(err[0] + 120), int(err[1] - 48)  # không đọc được nhãn: ô ~60px ngay trên dòng lỗi
     else:
-        x, y = int(ex + 120), int(ey - 48)  # không đọc được nhãn: ô cao ~60px ngay trên dòng lỗi
+        return None
 
     def do_type():
         clear_field()
@@ -2916,7 +3113,7 @@ def retype_username_by_error(username, log=print, state=None):
         except RuntimeError:
             after = []
         if _ocr_name_text(after, username):
-            log(f"Thấy dòng lỗi tên: đã gõ tên mới '{username}' vào ô Username ({x}, {y}).")
+            log(f"Đã gõ tên mới '{username}' vào ô Username ({x}, {y}).")
             return True
         log(f"Lần {attempt}: chưa thấy tên mới trong ô Username, thử lại...")
     return False
@@ -3347,18 +3544,31 @@ def _confirm_click(text, expect, timeout, mode, log, state):
 FORM_WHEEL_NOTCHES = 10
 
 
-def wheel_form(state, up=True, notches=FORM_WHEEL_NOTCHES):
-    """Để chuột giữa cửa sổ đang làm việc rồi lăn hẳn lên đầu (hoặc xuống cuối) form."""
+def wheel_form(state, up=True, notches=FORM_WHEEL_NOTCHES, until=None, tries=3):
+    """Để chuột giữa cửa sổ đang làm việc rồi lăn hẳn lên đầu (hoặc xuống cuối) form.
+    `until`: chữ phải thấy sau khi lăn (vd "=Username"): chưa thấy thì lăn thêm (Roblox có lúc
+    bỏ bớt nấc lăn gửi quá nhanh), tối đa `tries` lượt. Trả về True nếu thấy (hoặc không có
+    `until`)."""
     hwnd = _target_window(state)
     if not hwnd:
-        return
+        return False
     r = wintypes.RECT()
     user32.GetClientRect(hwnd, ctypes.byref(r))
-    move_mouse_to(hwnd, r.right // 2, r.bottom // 2)
-    for _ in range(notches):
-        _send_wheel(1 if up else -1)
-        _sleep(0.01)
-    _sleep(0.6)  # chờ form lăn xong
+    for _ in range(tries if until else 1):
+        move_mouse_to(hwnd, r.right // 2, r.bottom // 2)
+        _sleep(0.1)  # chuột đứng trên form rồi mới lăn (lăn ngay có thể bị bỏ)
+        for _ in range(notches):
+            _send_wheel(1 if up else -1)
+            _sleep(0.03)
+        _sleep(0.6)  # chờ form lăn xong
+        if not until:
+            return True
+        try:
+            if find_text(read_lines(capture_window(hwnd)), until):
+                return True
+        except RuntimeError:
+            pass
+    return False
 
 
 def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
@@ -3459,7 +3669,10 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 # cũ chứ không còn chữ gợi ý, và form có thể đã bị đẩy xuống (dòng gợi ý
                 # "Try: ..."): lăn lên đầu form, bấm vào ô có tên cũ rồi gõ đè tên mới.
                 state["retyping"] = True
-                wheel_form(state, up=True)
+                # Lăn tới khi thấy nhãn "Username" (ô Username nằm ngay dưới): lăn chưa đủ thì
+                # ô bị thanh tiêu đề che, bấm theo dòng lỗi sẽ trúng thanh tiêu đề.
+                if not wheel_form(state, up=True, until="=Username"):
+                    log("Lăn lên chưa thấy nhãn 'Username': tìm ô theo dòng lỗi.")
                 # Cách chính: thấy dòng "There are errors with the username" là bấm vào ô ngay
                 # trên dòng đó gõ tên mới luôn (không cần đọc lại tên cũ).
                 done = retype_username_by_error(username, log, state)
@@ -3471,16 +3684,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 if done is not None:
                     ok = done
                 else:
-                    if not pos and hwnd_f:
-                        # OCR đọc tên cũ hơi khác (vd "cuytd1" thành "cuytdl"): tìm dòng giống tên cũ.
-                        try:
-                            seen = _ocr_name_text(read_lines(capture_window(hwnd_f)), replace_name)
-                        except RuntimeError:
-                            seen = None
-                        if seen:
-                            log(f"Tên cũ '{replace_name}' được OCR đọc thành '{seen}'.")
-                            field = "=" + seen
-                            pos = True
+                    # (Không dò tên cũ theo kiểu "gần giống": các nút gợi ý "Try: ..." ngay dưới ô có
+                    # tên gần giống tên cũ, dễ bấm nhầm vào đó.)
                     if pos:
                         ok = ocr_find_and_type(field, username, timeout, log, dry_run, state)
                     elif wait_for_any([step[1]], 2, lambda *_: None, state):
@@ -3624,8 +3829,17 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             state.pop("window", None)
         elif step[0] == "reopen_roblox":
             # Mở lại Roblox mà không tắt bản chạy ngầm trước (đi cùng close_window).
+            # ("reopen_roblox", "player"): mở bản Roblox Player cài từ web (vào thẳng Create Account).
             state.pop("window", None)
-            hwnd = None if dry_run else reopen_roblox_keep_background(log)
+            if dry_run:
+                hwnd = None
+            elif len(step) > 1 and step[1] == "player":
+                # Vừa bấm X: chờ một chút cho Roblox tắt hẳn rồi mới mở lại (như mở tay).
+                log(f"Chờ {PLAYER_REOPEN_DELAY:g} giây sau khi bấm X rồi mới mở lại...")
+                _sleep(PLAYER_REOPEN_DELAY)
+                hwnd = reopen_roblox_player(log)
+            else:
+                hwnd = reopen_roblox_keep_background(log)
             if hwnd:
                 bring_to_front(hwnd)
             ok = dry_run or bool(hwnd)
@@ -3673,6 +3887,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             ok = bool(hwnd) or dry_run
         elif step[0] == "click_menu":
             ok = click_menu_button(timeout, log, dry_run, state)
+        elif step[0] == "open_settings":
+            ok = open_settings(timeout, mode, log, dry_run, state)
         elif step[0] == "dismiss_popups":
             ok = dismiss_home_popups(timeout, log, dry_run, state)
         elif step[0] == "save_cookie":

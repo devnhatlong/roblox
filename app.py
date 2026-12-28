@@ -75,6 +75,7 @@ STEP_NAMES = {
     "click_if": "Bấm nếu có", "click_menu": "Bấm menu ☰", "dismiss_popups": "Tắt popup",
     "sign_out_store": "Đăng xuất trong app",
     "close_window": "Bấm X cửa sổ Roblox", "reopen_roblox": "Mở lại Roblox",
+    "open_settings": "Vào Settings (More / menu ☰)",
     "save_cookie": "Lấy cookie (đọc trên máy)",
     "save_cookie_cdp": "Lấy cookie (CDP, bộ nhớ)",
     "close_security_web": "Đóng trang Security",
@@ -311,6 +312,7 @@ class RunWorker(QThread):
 
     def run(self):
         core.CONTROL.reset()
+        core._last_reopen = None  # bản Roblox mở lại gần nhất (v3 chuyển sang Roblox Player)
         result, last_row, last_step = "finished", -1, -1
         next_start = self.start_at
         replace = None  # tên vừa bị trùng, đang nằm trong ô Username của form đang mở

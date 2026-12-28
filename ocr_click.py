@@ -184,13 +184,12 @@ V3_FLOW = DEFAULT_FLOW[:8] + [
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),                                # popup "Are you sure?"
     ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
-    # ĐANG THỬ: bấm dấu X của CỬA SỔ app Roblox (không kill, không vào More -> Log Out), rồi mở
-    # "Roblox Player" (bản cài từ web, như người dùng mở tay từ menu Start): không đi qua Gaming
-    # Services nên vào thẳng màn Create Account. ("reopen_roblox",) không có "player" = mở lại bản
-    # Store (bị "Launching game..." / "already running" vì bản Store còn chạy ngầm ở khay).
+    # Bấm dấu X của CỬA SỔ app Roblox (không kill, không vào More -> Log Out), rồi mở lại CHỈ bản
+    # Microsoft Store (không mở Roblox Player cài từ web). Bản chạy ngầm ở khay được chờ sẵn sàng
+    # trước khi mở lại (reopen_roblox_keep_background).
     # Cách cũ (đăng xuất trong app, không tắt game): thay 2 bước dưới bằng ("sign_out_store",).
     ("close_window",),
-    ("reopen_roblox", "player"),
+    ("reopen_roblox",),
     ("wait", "Create Account", "90"),
 ]
 

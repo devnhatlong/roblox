@@ -185,9 +185,11 @@ V3_FLOW = DEFAULT_FLOW[:8] + [
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),                                # popup "Are you sure?"
     ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
-    # Về Create Account KHÔNG tắt app: đóng trang Security -> More -> lăn xuống -> Log Out -> xác
-    # nhận Log Out (sign_out_store). Bước nào không được thì nó mới tắt hẳn Roblox rồi mở lại.
-    ("sign_out_store",),
+    # ĐANG THỬ: bấm dấu X của CỬA SỔ app Roblox (không kill, không vào More -> Log Out), rồi mở lại:
+    # bản chạy ngầm còn giữ nên mở lại vào thẳng màn Create Account (đã thử tay).
+    # Cách cũ (đăng xuất trong app, không tắt game): thay 2 bước dưới bằng ("sign_out_store",).
+    ("close_window",),
+    ("reopen_roblox",),
     ("wait", "Create Account", "90"),
 ]
 
@@ -1622,6 +1624,71 @@ def wait_text_gone(text, timeout, log=print, state=None):
 # Trước khi tắt Roblox chờ thêm bấy nhiêu giây (bước trước đã chờ popup "Stay in the game").
 CREATE_SETTLE = 1
 WM_CLOSE = 0x0010
+WM_SYSCOMMAND, SC_CLOSE = 0x0112, 0xF060
+
+
+def close_roblox_window(log=print, timeout=10):
+    """Bấm dấu X của cửa sổ Roblox (như người dùng bấm tay): KHÔNG kill tiến trình. Bản Microsoft
+    Store khi đóng cửa sổ sẽ còn một bản chạy ngầm ở khay; mở lại lúc đó vào thẳng màn hình
+    Create Account rất nhanh (đã thử tay). Trả về True nếu cửa sổ đã tắt."""
+    hwnd = find_roblox_window()
+    if not hwnd:
+        log("Không thấy cửa sổ Roblox (đã tắt?).")
+        return True
+    log("Bấm dấu X của cửa sổ Roblox (không kill tiến trình)...")
+    user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0)
+    deadline = _now() + timeout
+    sent_close = False
+    while _now() < deadline:
+        _sleep(0.3)
+        if not find_roblox_window():
+            log("Đã đóng cửa sổ Roblox.")
+            return True
+        if not sent_close and _now() > deadline - timeout / 2:
+            hw = find_roblox_window()
+            if hw:
+                user32.PostMessageW(hw, WM_CLOSE, 0, 0)
+            sent_close = True
+    log(f"Bấm X mà cửa sổ Roblox chưa tắt sau {timeout} giây.")
+    return False
+
+
+# Bấm X xong chờ bấy nhiêu giây rồi mới mở lại (bấm tay cũng có khoảng nghỉ này; mở ngay thì
+# Microsoft Store hay báo "already running" vì cửa sổ vừa đóng chưa chuyển hẳn xuống chạy ngầm).
+REOPEN_DELAY = 3.0
+# Mở lại bị báo lỗi khởi động: đóng hộp lỗi rồi mở lại, tối đa bấy nhiêu lần (KHÔNG kill gì cả).
+REOPEN_TRIES = 6
+
+
+def reopen_roblox_keep_background(log=print):
+    """Mở lại Roblox sau close_roblox_window mà KHÔNG kill tiến trình nào (khác open_roblox_and_wait).
+    Bị báo lỗi khởi động ("already running"...) thì chỉ đóng hộp lỗi, chờ rồi mở lại.
+    Trả về HWND hoặc None."""
+    start = _now()
+    _sleep(REOPEN_DELAY)
+    for attempt in range(1, REOPEN_TRIES + 1):
+        launch_roblox(log)
+        deadline = _now() + LAUNCH_WAIT
+        err = None
+        while _now() < deadline:
+            hwnd = find_roblox_window()
+            if hwnd:
+                log(f"Roblox đã mở lại sau {_now() - start:.1f} giây (không kill tiến trình nào).")
+                return hwnd
+            err = find_launch_error_window()
+            if err:
+                break
+            _sleep(0.5)
+        if not err:
+            log(f"Roblox không mở lại sau {LAUNCH_WAIT} giây.")
+            return None
+        wait = REOPEN_DELAY * attempt
+        log(f"Mở lại bị báo lỗi khởi động (lần {attempt}/{REOPEN_TRIES}): đóng hộp lỗi, chờ "
+            f"{wait:g} giây rồi mở lại (không kill tiến trình).")
+        user32.PostMessageW(err, WM_CLOSE, 0, 0)
+        _sleep(wait)
+    log(f"Mở lại {REOPEN_TRIES} lần vẫn bị báo lỗi khởi động.")
+    return None
 
 
 def close_roblox(log=print, settle=None, graceful=True):
@@ -3551,6 +3618,17 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             ok = dry_run or wait_text_gone(step[1], wait, log, state)
         elif step[0] == "close_tab":
             ok = dry_run or close_browser_tab(log, state)
+        elif step[0] == "close_window":
+            # Bấm dấu X của cửa sổ Roblox, không kill (bản chạy ngầm còn giữ để mở lại nhanh).
+            ok = dry_run or close_roblox_window(log)
+            state.pop("window", None)
+        elif step[0] == "reopen_roblox":
+            # Mở lại Roblox mà không tắt bản chạy ngầm trước (đi cùng close_window).
+            state.pop("window", None)
+            hwnd = None if dry_run else reopen_roblox_keep_background(log)
+            if hwnd:
+                bring_to_front(hwnd)
+            ok = dry_run or bool(hwnd)
         elif step[0] == "close_roblox":
             # ("close_roblox", "kill"): kill thẳng, không gửi lệnh đóng cửa sổ (xem close_roblox)
             ok = dry_run or close_roblox(log, graceful=not (len(step) > 1 and step[1] == "kill"))

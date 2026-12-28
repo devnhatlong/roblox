@@ -74,6 +74,7 @@ STEP_NAMES = {
     "click_once": "Bấm 1 lần", "wait_gone": "Chờ tắt",
     "click_if": "Bấm nếu có", "click_menu": "Bấm menu ☰", "dismiss_popups": "Tắt popup",
     "sign_out_store": "Đăng xuất trong app",
+    "close_window": "Bấm X cửa sổ Roblox", "reopen_roblox": "Mở lại Roblox",
     "save_cookie": "Lấy cookie (đọc trên máy)",
     "save_cookie_cdp": "Lấy cookie (CDP, bộ nhớ)",
     "close_security_web": "Đóng trang Security",

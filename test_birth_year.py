@@ -27,18 +27,20 @@ class BirthYearSelectionTests(unittest.TestCase):
                     wheel_inputs.append(direction)
                     selected[0] += direction * up_change
 
-                with patch.object(core, "wait_for_text", return_value=(1, object(), (482, 188))), \
+                with patch.object(core, "YEAR_FIXED_SCROLL", True), \
+                     patch.object(core, "wait_for_text", return_value=(1, object(), (482, 188))), \
                      patch.object(core, "read_lines", side_effect=lines), \
                      patch.object(core, "capture_window", return_value=object()), \
                      patch.object(core, "move_mouse_to"), \
                      patch.object(core, "_send_wheel", side_effect=wheel), \
+                     patch.object(core, "wait_screen_stable"), \
                      patch.object(core, "_sleep"), \
                      patch.object(core.CONTROL, "check"):
                     self.assertTrue(core.ocr_select_birth_year("2020", "2012", log=lambda _: None))
-                self.assertEqual(selected[0], 2012)
-                self.assertLessEqual(len(wheel_inputs), 12)
-                if up_change == 1:
-                    self.assertIn(-1, wheel_inputs)
+                # 1 nấc thử + 1 nấc hoàn lại + đúng YEAR_SCROLL_NOTCHES nấc theo chiều đã xác định.
+                # Cả hai kiểu lăn đều phải đi về phía 2012 (từ 2020 là 15 nấc xuống -> 2005).
+                self.assertEqual(len(wheel_inputs), 2 + core.YEAR_SCROLL_NOTCHES)
+                self.assertEqual(selected[0], 2020 - core.YEAR_SCROLL_NOTCHES)
 
 
 if __name__ == "__main__":

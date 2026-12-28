@@ -2163,8 +2163,8 @@ def _wait_screen_change(hwnd, before, timeout, threshold=0.01):
 FAST_SCROLL_NOTCHES = 25
 # Mọi chỗ lăn chọn năm: lăn nhanh một lượt liền bấy nhiêu nấc.
 YEAR_SCROLL_NOTCHES = 15
-# True: bước chọn năm chỉ lăn LÊN đúng YEAR_SCROLL_NOTCHES nấc một lần rồi đi tiếp, không dò tìm
-# năm cần chọn. False: dò tới đúng năm (cách cũ, mỗi lượt tối đa YEAR_SCROLL_NOTCHES nấc).
+# True: bước chọn năm lăn thử 1 nấc để xác định chiều (lên/xuống) về phía năm cần chọn, rồi lăn đúng
+# YEAR_SCROLL_NOTCHES nấc theo chiều đó một lần, không dò tìm từng năm. False: dò tới đúng năm (cách cũ).
 YEAR_FIXED_SCROLL = True
 
 
@@ -2354,19 +2354,35 @@ def ocr_select_birth_year(anchor, target, timeout=30, log=print, dry_run=False,
         return None
 
     if YEAR_FIXED_SCROLL:
-        # Không dò tìm năm `goal` nữa: để chuột ở cột năm, lăn LÊN (lên = năm cũ hơn) liền
-        # YEAR_SCROLL_NOTCHES nấc một lượt rồi đi tiếp. Năm đọc được chỉ để ghi log.
+        # B1: xác định chiều. Để chuột ở cột năm, lăn thử 1 nấc LÊN rồi đo năm; năm đổi về phía
+        # `goal` thì chiều đúng là lên, ngược lại là xuống. Lăn thử xong lăn ngược lại 1 nấc.
+        # B2: lăn đúng YEAR_SCROLL_NOTCHES nấc theo chiều đó một lượt.
         before = read_selected(None if at else img)
         move_mouse_to(hwnd, year_x, year_y)
         _sleep(0.2)
+        if before is None:
+            log("Không đọc được năm đang chọn ở hàng giữa.")
+            return False
+        if before == goal:
+            log(f"Năm đang chọn đã là {goal}.")
+            return True
+        _send_wheel(1)
+        _sleep(0.3)
+        probe = read_selected()
+        _send_wheel(-1)
+        _sleep(0.3)
+        if probe is None or probe == before:
+            log(f"Không xác định được chiều lăn năm (đang {before}, lăn thử không đổi).")
+            return False
+        direction = 1 if abs(probe - goal) < abs(before - goal) else -1
+        arrow = "lên" if direction > 0 else "xuống"
+        log(f"Năm {before}, lăn thử lên -> {probe}; cần {goal}: lăn {arrow} {YEAR_SCROLL_NOTCHES} nấc.")
         for n in range(YEAR_SCROLL_NOTCHES):
-            _send_wheel(1)
+            _send_wheel(direction)
             if n < YEAR_SCROLL_NOTCHES - 1:
                 _sleep(0.01)
         after = read_selected()
-        log(f"Lăn lên {YEAR_SCROLL_NOTCHES} nấc ở cột năm: {before or '?'} -> {after or '?'}.")
-        if after is not None and after > goal + 1:
-            log(f"⚠ Năm {after} còn mới hơn {goal}: tăng YEAR_SCROLL_NOTCHES nếu cần năm cũ hơn.")
+        log(f"Sau khi lăn {arrow} {YEAR_SCROLL_NOTCHES} nấc: {after or '?'}.")
         return True
 
     current = read_selected(None if at else img)

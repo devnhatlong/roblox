@@ -2527,12 +2527,14 @@ TYPE_CHECK_WAIT = 2.0
 
 
 def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=None,
-                      secret=False, then_click=None):
+                      secret=False, then_click=None, before_type=None):
     """Tìm ô có chữ gợi ý `text` (vd "Don't use your real name"), bấm vào rồi gõ `value`.
     `secret`: không in `value` ra log (vd mật khẩu).
     `then_click`: chữ của nút (vd "Create Account#-1") bấm NGAY sau khi gõ xong, không dừng đọc
     lại màn hình (vị trí nút lấy từ ảnh vừa chụp để tìm ô); kiểm tra đã gõ được hay chưa làm SAU
     cú bấm. Bấm được thì ghi state["clicked_ahead"] = then_click.
+    `before_type`: hàm gọi một lần, ngay sau khi bấm vào ô và TRƯỚC khi gõ (vd đọc lỗi tên khi
+    vừa bấm sang ô mật khẩu); trả về False thì không gõ, hàm này trả về False.
     Luôn dùng chuột/bàn phím thật. Trả về True nếu đã gõ."""
     shown = "*" * len(value) if secret else value
     hwnd, img, pos = wait_for_text(text, timeout, log, state)
@@ -2606,11 +2608,25 @@ def ocr_find_and_type(text, value, timeout=30, log=print, dry_run=False, state=N
 
     # Coi là gõ được nếu đọc thấy chữ đã gõ trong ô, hoặc chữ gợi ý `text` đã biến mất
     # (ô mật khẩu chỉ hiện dấu chấm nên chỉ dựa vào cách thứ hai).
+    gate = {"done": before_type is None}
+
+    def gated(fn):
+        def run():
+            if not gate["done"]:
+                gate["done"] = True
+                if not before_type():
+                    gate["abort"] = True
+                    return
+            fn()
+        return run
+
     for attempt in range(1, 4):
         # Lần đầu chờ form đứng yên lâu hơn: Roblox đang kiểm tra tên vừa gõ, form có thể còn đổi.
         pos = locate(1.0 if attempt == 1 else 0.6) or pos
         button.pop("clicked", None)
-        click_foreground(hwnd, *pos, then=type_and_click if then_click else do_type)
+        click_foreground(hwnd, *pos, then=gated(type_and_click if then_click else do_type))
+        if gate.get("abort"):
+            return False
         if then_click and not button.get("clicked"):
             log(f"Gõ xong nhưng bấm '{then_click}' chưa ăn: để bước sau bấm lại.")
         _sleep(0.15)
@@ -2667,6 +2683,46 @@ def username_rejected(log=print, state=None, delay=1.0, wait=NAME_CHECK_WAIT - 1
         if _now() >= deadline:
             return err
         _sleep(WAIT_POLL)
+
+
+# Bấm vào ô mật khẩu (ô Username mất focus) là Roblox hiện kết quả kiểm tra tên: tên lỗi thì hiện
+# "There are errors with the username" dưới ô Username và "Username must be set first" dưới ô mật
+# khẩu; tên dùng được thì hiện các dòng kiểm tra mật khẩu bên dưới.
+PASSWORD_CHECKLIST = ["Is not a simple password", "Is at least 8 characters long",
+                      "Does not match username"]
+# Bấm vào ô mật khẩu rồi mà bấy nhiêu giây không thấy lỗi tên thì coi như tên dùng được.
+NAME_BLUR_WAIT = 1.5
+
+
+def username_error_on_blur(log=print, state=None, wait=NAME_BLUR_WAIT, hold=0.8):
+    """Vừa bấm vào ô mật khẩu (chưa gõ): đọc màn hình xem tên vừa gõ có bị báo lỗi không. Trả về
+    (lỗi, đã_qua): lỗi = chữ lỗi tên (phải hiện liên tục `hold` giây, lỗi của tên trước có thể
+    còn hiện thoáng qua); đã_qua = True nếu thấy các dòng kiểm tra mật khẩu mà không có lỗi tên.
+    Chỉ dựa vào chữ, không dựa vào màu."""
+    hwnd = _target_window(state or {})
+    if not hwnd:
+        return None, False
+    deadline = _now() + wait
+    seen_since = None
+    err = None
+    while True:
+        try:
+            lines = read_lines(capture_window(hwnd))
+        except RuntimeError:
+            lines = []
+        err = next((e for e in USERNAME_ERRORS if find_text(lines, e)), None)
+        if err:
+            seen_since = seen_since or _now()
+            if _now() - seen_since >= hold:
+                return err, False
+            deadline = max(deadline, seen_since + hold + 0.2)  # đang thấy lỗi: đọc cho chắc
+        else:
+            seen_since = None
+            if any(find_text(lines, t) for t in PASSWORD_CHECKLIST):
+                return None, True
+            if _now() >= deadline:
+                return None, False
+        _sleep(0.2)
 
 
 def _taken_path(path):
@@ -3697,10 +3753,10 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 state["check_name"] = (username, i)
             elif username:
                 ok = ocr_find_and_type(step[1], username, timeout, log, dry_run, state)
-                # Không đứng chờ Roblox kiểm tra tên ở đây: gõ mật khẩu luôn, kiểm tra lỗi tên
-                # ngay sau bước mật khẩu (lúc đó Roblox cũng đã kiểm tra xong).
                 state["check_name"] = (username, i)
-            else:
+            # (Tên vừa gõ được kiểm tra ở bước mật khẩu: bấm vào ô mật khẩu, chưa gõ, đọc lỗi tên.)
+            state.pop("name_ok", None)
+            if not username:
                 ok = ocr_type_next_name(step[1], names_path, timeout, log, dry_run, state)
         elif step[0] == "try":
             worked = ocr_find_and_click(step[1], timeout, mode, log, dry_run, state, retries=1)
@@ -3995,8 +4051,23 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 nxt = steps[i + 1] if i + 1 < len(steps) else None
                 ahead = (nxt[1] if nxt and nxt[0] == "click" and len(nxt) > 1
                          and not state.get("retyping") and not state.get("window") else None)
+                check = None
+                if state.get("check_name") and not state.get("window") and not dry_run:
+                    def check():
+                        # Đã bấm vào ô mật khẩu, CHƯA gõ: tên vừa gõ lỗi thì Roblox hiện "There are
+                        # errors with the username" / "Username must be set first" -> đổi tên khác
+                        # luôn, không gõ mật khẩu. Gõ lại tên thì chờ lâu hơn (lỗi tên cũ còn sót).
+                        bad, passed = username_error_on_blur(
+                            log, state, hold=1.2 if state.get("retyping") else 0.8)
+                        state["name_ok"] = passed
+                        if bad:
+                            name_taken(delay=0, wait=0, err=bad)
+                            return False
+                        log(f"Tên '{state['check_name'][0]}' "
+                            + ("dùng được." if passed else "chưa thấy báo lỗi: gõ mật khẩu."))
+                        return True
                 ok = ocr_find_and_type(step[1], password, timeout, log, dry_run, state,
-                                       secret=True, then_click=ahead)
+                                       secret=True, then_click=ahead, before_type=check)
             name = state.get("last_name")
             if ok and not dry_run and state.get("window") and "user_step" in state and name:
                 # Trên web: ô tên phải vẫn còn đúng tên (mật khẩu có thể bị gõ nhầm vào ô tên
@@ -4008,7 +4079,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             # (bấm không được) hoặc bước chờ tạo xong ngay sau đó (có canh USERNAME_ERRORS).
             # Riêng lúc gõ lại tên: lỗi của tên cũ còn hiện một lúc, phải kiểm tra ở đây (chờ lỗi
             # cũ biến mất) để bước sau không tưởng nhầm tên mới cũng bị lỗi.
-            if ok and state.get("retyping") and name_taken(delay=1.0, wait=1.5):
+            if ok and state.get("retyping") and not state.get("name_ok") \
+                    and name_taken(delay=1.0, wait=1.5):
                 ok = False
         else:
             # Bấm luôn, không đọc lỗi tên trước (đỡ một lượt OCR). Còn chờ kết quả kiểm tra tên

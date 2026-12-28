@@ -166,30 +166,16 @@ V2_FLOW = DEFAULT_FLOW[:8] + [
     ("wait", "Create Account", "90"),
 ]
 
-# Kịch bản v3: chạy trên bản Microsoft Store như kịch bản gốc. Tạo xong (qua check human) thì
-# LẤY COOKIE ngay trên máy (đọc .ROBLOSECURITY trong WebView2 đã ghi ra đĩa, không cần cổng
-# debug nên không rớt check human, cũng không cần BoneVN), rồi tắt popup quảng cáo, đăng xuất
-# mọi phiên khác ngay trong app (More -> Settings -> Security -> Log Out of All Other Sessions),
-# rồi đăng xuất trong app (More -> Log Out) để về trang Create Account, KHÔNG tắt game.
+# Kịch bản v3: chạy trên bản Microsoft Store như kịch bản gốc, KHÔNG lấy cookie (đọc cookie trên
+# đĩa không lấy được; muốn có cookie thì dùng v4). Tạo xong (qua check human) thì tắt popup quảng
+# cáo, đăng xuất mọi phiên khác ngay trong app (More -> Settings -> Security -> Log Out of All
+# Other Sessions), rồi tắt Roblox, xóa phiên cục bộ và mở lại để về trang Create Account.
 # Bước chọn năm giống kịch bản gốc: vẫn có lúc hộp ngày sinh mở ra trống ("----  --  ----"),
 # nên phải dò cột trống và lăn từng cột trước khi chọn năm.
 V3_FLOW = DEFAULT_FLOW[:8] + [
     ("dismiss_popups",),   # tắt popup quảng cáo (Dismiss / Not now / dấu X / bấm ra ngoài)
-    # ===== LẦN 1 vào Security: WebView2 ghi cookie tài khoản mới xuống đĩa, rồi LẤY COOKIE =====
-    # Cookie mới chỉ xuất hiện trên đĩa SAU khi một trang web roblox load; vào Security để kích hoạt.
-    # KHÔNG đọc được khi trang còn mở (WebView2 khoá file Cookies -> "unable to open database file"),
-    # nên đóng trang rồi mới đọc. Phải đọc TRƯỚC "Log Out of All Other Sessions" vì log-out-all làm
-    # cookie bắt SAU đó hết hạn (vô giá trị).
     ("click", "=More"),    # mục "More" ở thanh bên trái
     # để chuột tại ô Marketplace, lăn xuống mỗi lượt 4 nấc tới khi thấy ô Settings
-    ("scroll", "=Marketplace", "=Settings", "down", "4"),
-    ("click", "=Settings"),
-    ("click", "=Security"),
-    ("wait", "Enhanced protection|Two-step verification", "60"),  # chờ trang web load xong -> cookie đã ghi
-    ("close_security_web",),   # đóng trang -> WebView2 nhả khoá file Cookies
-    ("save_cookie",),          # ← LẤY COOKIE (trước log-out-all, lúc còn giá trị)
-    # ===== LẦN 2 vào Security: "Log Out of All Other Sessions" (cookie đã lưu an toàn) =====
-    ("click", "=More"),
     ("scroll", "=Marketplace", "=Settings", "down", "4"),
     ("click", "=Settings"),
     ("click", "=Security"),
@@ -198,22 +184,20 @@ V3_FLOW = DEFAULT_FLOW[:8] + [
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),                                # popup "Are you sure?"
     ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
-    # Đăng xuất AN TOÀN về Create Account: KHÔNG bấm Log Out trong app (phòng khi nó gọi API logout
-    # làm token hết hạn) — tắt Roblox, xóa cookie phiên cục bộ, mở lại. Token đã lưu giữ nguyên.
+    # Về Create Account: tắt Roblox, xóa cookie phiên cục bộ, mở lại (không bấm Log Out trong app).
     ("local_logout_store",),
     ("wait", "Create Account", "90"),
 ]
 
-# Kịch bản v3-CDP: như v3 nhưng LẤY COOKIE qua CDP (đọc .ROBLOSECURITY SỐNG từ bộ nhớ WebView2),
-# thay vì đọc đĩa. Cổng debug WebView2 được bật TRƯỚC khi Roblox khởi động (app.py lo việc này: bật
-# env + mở lại Roblox ở đầu run, tắt env ở cuối). Ưu điểm so với v3 đọc đĩa:
+# Kịch bản v4 (trước gọi là v3-CDP): như v3 nhưng LẤY COOKIE qua CDP (đọc .ROBLOSECURITY SỐNG từ bộ
+# nhớ WebView2). Cổng debug WebView2 được bật TRƯỚC khi Roblox khởi động (app.py lo việc này: bật
+# env + mở lại Roblox ở đầu run, tắt env ở cuối).
 #   - Đọc được NGAY cả khi trang Security CÒN MỞ (CDP đọc bộ nhớ, không dính khoá file / flush đĩa /
-#     giải mã v10 / 32-byte prefix) -> CHỈ cần vào Security MỘT LẦN, đọc cookie xong làm luôn
-#     log-out-all tại đó, không phải đóng trang hay vào Security lần 2.
-#   - Lấy cookie SỐNG TRƯỚC log-out-all (đúng yêu cầu: log-out-all làm cookie bắt sau đó hết hạn).
+#     giải mã) -> chỉ cần vào Security MỘT LẦN, đọc cookie xong làm luôn log-out-all tại đó.
+#   - Lấy cookie SỐNG TRƯỚC log-out-all (log-out-all làm cookie bắt sau đó hết hạn).
 # An toàn check human: cổng chỉ MỞ suông lúc signup (không có client CDP nối vào), chỉ nối CDP ở bước
 # save_cookie_cdp (sau signup, tại trang Security) nên không rớt check human (đã kiểm chứng tay).
-V3_CDP_FLOW = DEFAULT_FLOW[:8] + [
+V4_FLOW = DEFAULT_FLOW[:8] + [
     ("dismiss_popups",),
     # Vào Security: WebView2 spawn (mở cổng debug) + tài khoản đã đăng nhập -> cookie sống trong bộ nhớ.
     ("click", "=More"),
@@ -2808,6 +2792,10 @@ HOLD_EXTRA = 20.0
 CLEAR_FRAMES = 4
 HOLD_SECONDS = 10.0  # thời gian tự nhấn giữ mỗi lần (giây)
 HOLD_TRIES = 8       # số lần tự nhấn giữ tối đa
+HUMAN_ROUNDS = 8     # số lượt xử lý bảng xác minh ở bước chờ tạo xong tài khoản
+# Hết HUMAN_ROUNDS lượt vẫn chưa qua: tắt hẳn Roblox, mở lại và đăng ký lại CÙNG tài khoản đó,
+# tối đa bấy nhiêu lần cho mỗi tài khoản (app.py).
+HUMAN_RESTARTS = 5
 
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
@@ -3284,33 +3272,39 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             # Xét bảng xác minh TRƯỚC chữ màn hình Home: bảng hiện đè lên app mà chữ phía sau
             # (Home, For you...) vẫn đọc được thì không được coi là đã tạo xong.
             watch = (HUMAN_CHECK if any(k in texts for k in ("Unchecked", "For you", "Home")) else []) + texts
-            found = dry_run or wait_for_any(watch, wait, log, state)
-            verify_rounds = 0
-            while found in HUMAN_CHECK and verify_rounds < 8:
-                verify_rounds += 1
-                # Xác minh là trạng thái trung gian, chưa chứng minh tài khoản đã tạo xong.
-                # Tự nhấn giữ tối đa HOLD_TRIES lần nếu nút còn hiện / hiện lại; chỉ tiếp tục khi bảng xác minh tắt.
-                verified = wait_human_check(log, state, _target_window, capture_window,
-                                            read_lines, find_text, hold_tries=HOLD_TRIES)
-                if not verified:
-                    found = None
-                    break
-                found = wait_for_any(watch + ["Create Account#-1"] + HUMAN_CHECK, min(wait, 25), log, state)
+            def pass_human(found):
+                """Xử lý bảng xác minh tối đa HUMAN_ROUNDS lượt. Trả về (chữ thấy sau cùng hoặc None,
+                True nếu check human không qua: hết giờ chờ hoặc hết lượt mà bảng vẫn còn)."""
+                rounds = 0
+                while found in HUMAN_CHECK and rounds < HUMAN_ROUNDS:
+                    rounds += 1
+                    # Xác minh là trạng thái trung gian, chưa chứng minh tài khoản đã tạo xong.
+                    # Tự nhấn giữ tối đa HOLD_TRIES lần nếu nút còn hiện / hiện lại; chỉ tiếp tục
+                    # khi bảng xác minh tắt.
+                    verified = wait_human_check(log, state, _target_window, capture_window,
+                                                read_lines, find_text, hold_tries=HOLD_TRIES)
+                    if not verified:
+                        return None, True
+                    found = wait_for_any(watch + ["Create Account#-1"] + HUMAN_CHECK, min(wait, 25),
+                                         log, state)
+                    if found in HUMAN_CHECK:
+                        log(f"Vẫn còn xác minh ({found}): tiếp tục xử lý lượt {rounds + 1}...")
+                        continue
+                    if found == "Create Account#-1":
+                        log("Sau xác minh ra form tạo acc: bấm 'Create Account#-1' để redirect...")
+                        if ocr_find_and_click("Create Account#-1", timeout, mode, log, dry_run, state):
+                            found = wait_for_any(watch + HUMAN_CHECK, wait, log, state)
+                        else:
+                            return None, False
                 if found in HUMAN_CHECK:
-                    log(f"Vẫn còn xác minh ({found}): tiếp tục xử lý lượt {verify_rounds + 1}...")
-                    continue
-                if found == "Create Account#-1":
-                    log("Sau xác minh ra form tạo acc: bấm 'Create Account#-1' để redirect...")
-                    if ocr_find_and_click("Create Account#-1", timeout, mode, log, dry_run, state):
-                        found = wait_for_any(watch + HUMAN_CHECK, wait, log, state)
-                    else:
-                        found = None
-                        break
-            if pending and found in USERNAME_ERRORS:
-                state["check_name"] = pending
-                name_taken(delay=0, wait=0, err=found)
-                ok = False
-            elif not found and not dry_run and i > 0 and steps[i - 1][0] == "click":
+                    # Hết HUMAN_ROUNDS lượt mà bảng xác minh vẫn còn: chưa tạo được tài khoản.
+                    return None, True
+                return found, False
+
+            found = dry_run or wait_for_any(watch, wait, log, state)
+            found, human_failed = pass_human(found)
+            if not human_failed and not found and not dry_run and i > 0 \
+                    and steps[i - 1][0] == "click":
                 hwnd_cur = _target_window(state)
                 if hwnd_cur:
                     try:
@@ -3319,9 +3313,21 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                             log(f"Đang ở màn '{steps[i - 1][1]}' chưa qua: bấm lại rồi chờ tiếp...")
                             if ocr_find_and_click(steps[i - 1][1], timeout, mode, log, dry_run, state):
                                 found = wait_for_any(watch, wait, log, state)
+                                # Bấm lại có thể làm bảng xác minh hiện ra: xử lý như trên.
+                                found, human_failed = pass_human(found)
+                    except StopRequested:
+                        raise
                     except Exception:
                         pass
-                ok = bool(found)
+            if human_failed and not dry_run:
+                # Người gọi (app.py) sẽ tắt hẳn Roblox, mở lại rồi đăng ký lại từ đầu cùng tên/mật khẩu.
+                log("✖ Check human không qua (hết giờ chờ hoặc hết lượt xử lý).")
+                info["human_failed"] = True
+                ok = False
+            elif pending and found in USERNAME_ERRORS:
+                state["check_name"] = pending
+                name_taken(delay=0, wait=0, err=found)
+                ok = False
             else:
                 ok = bool(found)
         elif step[0] == "dismiss_cookie":

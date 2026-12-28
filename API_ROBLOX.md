@@ -226,7 +226,9 @@ Bản **Microsoft Store (GDK)** chạy `RobloxPlayerBeta.exe` trong
 
 > ⚠️ Khác với cổng debug WebView2: đọc file trên đĩa **không** đụng vào tiến trình đang chạy nên **không** làm PerimeterX rớt check human.
 
-Cài đặt trong code: `local_cookie.py` (giải mã + ghi file) và bước `("save_cookie",)` trong `V3_FLOW`
-(ghi `username:password:cookie` vào `accounts_cookies_v3.txt`). Gói GDK trong
+Cài đặt trong code: `local_cookie.py` (giải mã + ghi file) và bước `("save_cookie",)` (ghi
+`username:password:cookie` vào `accounts_cookies_v3.txt`). **Đã bỏ khỏi `V3_FLOW`** (2026-12-28) vì
+thực tế không lấy được cookie theo cách đọc đĩa; lấy cookie dùng kịch bản v4 (`V4_FLOW`, đọc qua CDP —
+bước `save_cookie_cdp`). Gói GDK trong
 `%LOCALAPPDATA%\Packages\ROBLOXCorporation.RobloxGDK_*` **không** chứa file Cookies — dữ liệu
 nằm ở `UniversalApp\WebView2` nói trên.

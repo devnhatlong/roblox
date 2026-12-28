@@ -51,7 +51,11 @@
       "Bash(python -m py_compile local_cookie.py)",
       "Bash(python -m py_compile ocr_click.py local_cookie.py app.py)",
       "Bash(python -m py_compile ocr_click.py local_cookie.py devtools/grab_cookie_cdp.py)",
-      "Bash(python -m py_compile app.py ocr_click.py local_cookie.py devtools/grab_cookie_cdp.py)"
+      "Bash(python -m py_compile app.py ocr_click.py local_cookie.py devtools/grab_cookie_cdp.py)",
+      "Bash(python -m unittest test_registration_wait -v)",
+      "Bash(git stash *)",
+      "Bash(python -m unittest test_registration_wait)",
+      "Bash(python -c \"import ocr_click as c; [print\\(i, s\\) for i,s in enumerate\\(c.V3_FLOW\\)]; print\\(len\\(c.V4_FLOW\\)\\)\")"
     ]
   }
 }

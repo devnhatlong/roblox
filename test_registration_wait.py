@@ -25,6 +25,22 @@ class RegistrationWaitTests(unittest.TestCase):
             self.assertFalse(core.run_steps([STEP], log=lambda _: None))
         self.assertEqual(find.call_count, 1)
 
+    def test_challenge_still_there_after_all_rounds_requests_restart(self):
+        info = {}
+        with patch.object(core, "wait_for_any", return_value="press and hold"), \
+             patch.object(core, "wait_human_check", return_value=True) as verify:
+            self.assertFalse(core.run_steps([STEP], log=lambda _: None, info=info))
+        self.assertEqual(verify.call_count, core.HUMAN_ROUNDS)
+        self.assertTrue(info.get("human_failed"))
+        self.assertEqual(info.get("failed_step"), 0)
+
+    def test_verification_timeout_requests_restart(self):
+        info = {}
+        with patch.object(core, "wait_for_any", return_value="press and hold"), \
+             patch.object(core, "wait_human_check", return_value=False):
+            self.assertFalse(core.run_steps([STEP], log=lambda _: None, info=info))
+        self.assertTrue(info.get("human_failed"))
+
     def test_manual_challenge_positions_cursor_without_clicking(self):
         def find(_lines, term):
             return (120, 240) if term == "press and hold" else None

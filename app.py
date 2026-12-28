@@ -901,9 +901,9 @@ class MainWindow(QMainWindow):
                                   "nên không cần BoneVN API key.")
         self.script_v3 = QCheckBox("Kịch bản v3 (Microsoft Store, không lấy cookie)")
         self.script_v3.setToolTip("Chạy trên bản Microsoft Store. Tạo xong thì tắt popup, đăng xuất "
-                                  "mọi phiên khác trong Settings → Security, rồi tắt Roblox, xóa phiên "
-                                  "cục bộ và mở lại về màn Create Account. Không lấy cookie (muốn "
-                                  "lấy cookie thì dùng v4).")
+                                  "mọi phiên khác trong Settings → Security, rồi đăng xuất ngay trong "
+                                  "app (More → Log Out) về màn Create Account, không tắt game. Không "
+                                  "lấy cookie (muốn lấy cookie thì dùng v4).")
         self.script_v4 = QCheckBox("Kịch bản v4 (Store, lấy cookie qua CDP)")
         self.script_v4.setToolTip("Như v3 nhưng lấy cookie SỐNG từ bộ nhớ WebView2 qua cổng debug "
                                   "(CDP). App tự bật cổng debug và mở lại Roblox lúc bắt đầu chạy, "

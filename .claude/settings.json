@@ -57,7 +57,8 @@
       "Bash(python -m unittest test_registration_wait)",
       "Bash(python -c \"import ocr_click as c; [print\\(i, s\\) for i,s in enumerate\\(c.V3_FLOW\\)]; print\\(len\\(c.V4_FLOW\\)\\)\")",
       "Bash(python -c \"import ocr_click as c; print\\(c.YEAR_SCROLL_NOTCHES, c.MAX_YEAR_JUMP\\)\")",
-      "Bash(PYTHONIOENCODING=utf-8 python -)"
+      "Bash(PYTHONIOENCODING=utf-8 python -)",
+      "Bash(PYTHONIOENCODING=utf-8 python -c \"import ocr_click as c; [print\\(i+1, s\\) for i,s in enumerate\\(c.V3_FLOW\\) if i>=13]\")"
     ]
   }
 }

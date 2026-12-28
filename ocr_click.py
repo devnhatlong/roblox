@@ -169,7 +169,8 @@ V2_FLOW = DEFAULT_FLOW[:8] + [
 # Kịch bản v3: chạy trên bản Microsoft Store như kịch bản gốc, KHÔNG lấy cookie (đọc cookie trên
 # đĩa không lấy được; muốn có cookie thì dùng v4). Tạo xong (qua check human) thì tắt popup quảng
 # cáo, đăng xuất mọi phiên khác ngay trong app (More -> Settings -> Security -> Log Out of All
-# Other Sessions), rồi tắt Roblox, xóa phiên cục bộ và mở lại để về trang Create Account.
+# Other Sessions), rồi đăng xuất ngay trong app (More -> Log Out) để về trang Create Account,
+# không tắt game.
 # Bước chọn năm giống kịch bản gốc: vẫn có lúc hộp ngày sinh mở ra trống ("----  --  ----"),
 # nên phải dò cột trống và lăn từng cột trước khi chọn năm.
 V3_FLOW = DEFAULT_FLOW[:8] + [
@@ -184,8 +185,9 @@ V3_FLOW = DEFAULT_FLOW[:8] + [
     ("click", "Log Out of All Other Sessions"),
     ("click", "=Log Out"),                                # popup "Are you sure?"
     ("wait_gone", "logged out of all other sessions", "30"),  # chờ popup tắt hẳn
-    # Về Create Account: tắt Roblox, xóa cookie phiên cục bộ, mở lại (không bấm Log Out trong app).
-    ("local_logout_store",),
+    # Về Create Account KHÔNG tắt app: đóng trang Security -> More -> lăn xuống -> Log Out -> xác
+    # nhận Log Out (sign_out_store). Bước nào không được thì nó mới tắt hẳn Roblox rồi mở lại.
+    ("sign_out_store",),
     ("wait", "Create Account", "90"),
 ]
 

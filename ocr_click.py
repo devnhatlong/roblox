@@ -3567,6 +3567,61 @@ def _hold_mouse(
         _send_mouse(MOUSEEVENTF_LEFTUP)
 
 
+# Dấu X đóng bảng xác minh nằm ở góc trên-trái cửa sổ, cùng chỗ dấu X đóng trang Settings
+# (thanh tiêu đề của trang web trong app): vùng dò và điểm bấm mặc định theo tọa độ client.
+HUMAN_X_AREA = 60          # dò trong ô vuông 60x60 px ở góc trên-trái
+HUMAN_X_DEFAULT = (20, 20)  # không dò được thì bấm đúng chỗ này
+
+
+def _find_human_check_x(img: Any, lines: Any, hold_pos: Optional[Tuple[float, float]] = None):
+    """Dấu X góc trên-trái cửa sổ (như dấu X đóng trang Settings). OCR thường đọc dấu X thành chữ
+    "x": lấy chữ "x" nhỏ trong vùng HUMAN_X_AREA ở góc trên-trái; không đọc được thì lấy tâm các nét
+    tối trong vùng đó; vẫn không có thì bấm HUMAN_X_DEFAULT. Trả về (x, y) theo tọa độ client."""
+    W, H = img.size
+    for t, (x, y, w, h) in lines:
+        cx, cy = x + w / 2, y + h / 2
+        if _norm(t) == "x" and w <= 30 and h <= 30 and cx < HUMAN_X_AREA and cy < HUMAN_X_AREA:
+            return int(cx), int(cy)
+    gray = img.convert("L")
+    px = gray.load()
+    xs, ys = [], []
+    for yy in range(3, min(HUMAN_X_AREA, H)):
+        for xx in range(3, min(HUMAN_X_AREA, W)):
+            if px[xx, yy] < 90:
+                xs.append(xx)
+                ys.append(yy)
+    if 8 <= len(xs) <= 400:  # vài nét mảnh của dấu X (không phải cả mảng tối)
+        return sum(xs) // len(xs), sum(ys) // len(ys)
+    return HUMAN_X_DEFAULT
+
+
+def close_human_check(hwnd, img, lines, hold_pos, log, capture_window, read_lines, find_text,
+                      tries=2) -> bool:
+    """Tự nhấn giữ hết lượt mà chưa qua: bấm dấu X góc trên-trái đóng bảng xác minh (về lại form
+    tạo tài khoản; bước chờ sau đó tự bấm lại "Create Account"). Trả về True nếu bảng xác minh
+    đã tắt."""
+    for attempt in range(1, tries + 1):
+        CONTROL.check()
+        pos = _find_human_check_x(img, lines, hold_pos)
+        save_debug(img, "humancheck-x", log)
+        log(f"Bấm dấu X góc trái tại ({pos[0]}, {pos[1]}) để đóng bảng xác minh (lần {attempt}).")
+        move_mouse_to(hwnd, *pos)
+        _sleep(0.3)
+        click_foreground(hwnd, *pos)
+        _sleep(2.0)
+        try:
+            img = capture_window(hwnd)
+            lines = read_lines(img)
+        except (RuntimeError, TypeError, OSError):
+            continue
+        if not _has_human_check(lines, find_text):
+            log("Đã đóng bảng xác minh.")
+            return True
+        hold_pos = _find_hold_pos(lines, find_text) or hold_pos
+    log("Bấm dấu X mà bảng xác minh vẫn còn.")
+    return False
+
+
 def wait_human_check(
     log: Callable[[str], None],
     state: Any,
@@ -3655,7 +3710,13 @@ def wait_human_check(
 
         if is_hold and hold_tries and tries_used >= hold_tries and not reported_max_tries:
             reported_max_tries = True
-            log("Đã tự nhấn giữ nhiều lần chưa qua - hãy nhấn giữ thủ công.")
+            # Hết lượt tự nhấn giữ: đóng bảng xác minh bằng dấu X góc trái -> về form tạo tài
+            # khoản, người gọi (bước chờ tạo xong) tự bấm lại "Create Account".
+            log(f"Đã tự nhấn giữ {hold_tries} lần chưa qua: đóng bảng xác minh bằng dấu X góc trái.")
+            if close_human_check(hwnd, img, lines, hold_pos, log, capture_window, read_lines,
+                                 find_text):
+                return True
+            log("Không đóng được bảng xác minh - hãy nhấn giữ thủ công.")
 
         if is_check:
             clear = 0

@@ -65,7 +65,8 @@
       "Bash(powershell -NoProfile -Command \"Get-CimInstance Win32_Process -Filter \\\\\"Name='RobloxPlayerBeta.exe'\\\\\" | Select-Object ProcessId,CreationDate,ExecutablePath,CommandLine | Format-List\")",
       "Bash(PYTHONIOENCODING=utf-8 python -c \"import ocr_click as c; print\\(c.find_roblox_player_exe\\(\\)\\); print\\(c.V3_FLOW[-3:]\\)\")",
       "Bash(PYTHONIOENCODING=utf-8 timeout 60 python -)",
-      "Bash(python -m py_compile app.py)"
+      "Bash(python -m py_compile app.py)",
+      "PowerShell(python -m py_compile d:\\\\Project\\\\Roblox\\\\ocr_click.py; if \\($?\\) { \"OK\" })"
     ]
   }
 }

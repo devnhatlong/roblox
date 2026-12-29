@@ -940,6 +940,47 @@ def local_logout_store(log=print, dry_run=False, state=None):
     return bool(open_roblox_and_wait(log))
 
 
+# Trang Settings (web) có lúc hiện băng đỏ "An unknown error occurred." ở đầu trang: lúc đó trang
+# Security không có nút "Log Out of All Other Sessions". Gặp thì tắt hẳn Roblox, mở lại (vẫn còn
+# đăng nhập, giống lúc vừa tạo xong tài khoản), tắt popup rồi làm lại từ bước vào Settings; tối đa
+# SETTINGS_RESTARTS lần cho mỗi tài khoản.
+SETTINGS_ERRORS = ["unknown error occurred"]
+SETTINGS_RESTARTS = 3
+# Màn hình Home sau khi đăng nhập (như bước chờ tạo xong tài khoản).
+HOME_READY = ["Stay in the game", "For you", "Unchecked", "Home", "Charts", "Marketplace"]
+
+
+def settings_error_on_screen(state=None):
+    """Chữ lỗi trong SETTINGS_ERRORS đang hiện trên cửa sổ Roblox, hoặc None."""
+    hwnd = _target_window(state)
+    if not hwnd:
+        return None
+    try:
+        lines = read_lines(capture_window(hwnd))
+    except RuntimeError:
+        return None
+    return next((t for t in SETTINGS_ERRORS if find_text(lines, t)), None)
+
+
+def restart_to_home(timeout=30, log=print, state=None):
+    """Tắt hẳn Roblox, mở lại, chờ màn hình Home (tài khoản vẫn đăng nhập), tắt popup quảng cáo.
+    Trả về True nếu đã về Home; False nếu không mở được hoặc bị về trang Create Account."""
+    state = state if state is not None else {}
+    close_roblox(log, settle=0, graceful=False)
+    state.pop("window", None)
+    if not open_roblox_and_wait(log):
+        return False
+    found = wait_for_any(HOME_READY + ["Create Account"], 90, log, state)
+    if found == "Create Account":
+        log("Mở lại Roblox thì về trang Create Account (mất phiên đăng nhập): không làm tiếp được.")
+        return False
+    if not found:
+        log("Mở lại Roblox mà không thấy màn hình Home.")
+        return False
+    dismiss_home_popups(timeout, log, False, state)
+    return True
+
+
 def sign_out_store(log=print, dry_run=False, state=None):
     """Đăng xuất ngay trong app bản Microsoft Store (không tắt game), đang ở trang Security
     (web) sau bước "Log Out of All Other Sessions":
@@ -2452,11 +2493,13 @@ def ocr_select_birth_year(anchor, target, timeout=30, log=print, dry_run=False,
 
 
 def ocr_scroll_to(anchor, target, timeout=30, log=print, dry_run=False, state=None,
-                  max_scrolls=60, direction="up", notches=1):
+                  max_scrolls=60, direction="up", notches=1, abort=()):
     """Tìm chữ `anchor` (vd "2020"), để chuột thật tại đó rồi lăn (`direction`: "up" hoặc
     "down") cho tới khi thấy chữ `target` (vd "2013"). Mỗi lượt lăn liền `notches` nấc rồi
     mới đọc chữ: 1 = lăn chậm từng nấc, số lớn = lăn nhanh. `anchor` rỗng: để chuột
     ở giữa cửa sổ Roblox. Chuột được để nguyên tại chỗ, Roblox được để ở trước.
+    `abort`: thấy một chữ trong đó (vd băng lỗi đỏ) thì thôi lăn, ghi state["settings_error"]
+    rồi trả về False.
     Trả về True nếu đã thấy `target`."""
     if state is None:
         state = {}
@@ -2489,6 +2532,11 @@ def ocr_scroll_to(anchor, target, timeout=30, log=print, dry_run=False, state=No
         if found:
             log(f"Đã thấy '{target}' tại ({found[0]}, {found[1]}).")
             return True
+        err = next((t for t in abort if find_text(lines, t)), None)
+        if err:
+            log(f"Thấy '{err}' trên màn hình: thôi lăn.")
+            state["settings_error"] = err
+            return False
         n = _safe_notches(lines, target, notches)
         for _ in range(n):
             _send_wheel(1 if up else -1)  # lăn một nấc
@@ -3756,8 +3804,17 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
         state.pop("check_name", None)
         return True
 
+    # Bước vào Settings (nếu có): trang Settings báo lỗi ở các bước sau đó thì mở lại Roblox rồi
+    # quay về bước này (state["goto"]).
+    settings_at = next((k for k, s in enumerate(steps) if s[0] == "open_settings"), None)
     ok = True
-    for i, step in enumerate(steps):
+    i = -1
+    while True:
+        i = state.pop("goto", i + 1)
+        if i >= len(steps):
+            break
+        step = steps[i]
+        in_settings = settings_at is not None and i > settings_at and not dry_run
         if i < start_at:
             # Bỏ qua bước này nhưng giữ đúng cửa sổ đang làm việc (trình duyệt hay Roblox).
             if step[0] == "open_url":
@@ -3791,7 +3848,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             notches = (int(step[4]) if len(step) > 4
                        else FAST_SCROLL_NOTCHES if down else 1)
             ok = ocr_scroll_to(step[1], step[2], timeout, log, dry_run, state,
-                               direction="down" if down else "up", notches=notches)
+                               direction="down" if down else "up", notches=notches,
+                               abort=SETTINGS_ERRORS if in_settings else ())
         elif step[0] == "type":
             if username and replace_name and not dry_run:
                 # Gõ lại tên vào form đang mở (tên trước bị trùng): ô Username giờ chứa tên
@@ -3862,6 +3920,8 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             # "A|B|C": chờ chữ nào hiện trước cũng được.
             wait = int(step[2]) if len(step) > 2 else timeout
             texts = step[1].split("|")
+            if in_settings:
+                texts += SETTINGS_ERRORS  # băng đỏ lỗi trang Settings: khỏi chờ hết giờ
             pending = state.pop("check_name", None)
             if pending and not dry_run:
                 # Lỗi tên có thể hiện trễ (sau khi đã bấm Create Account): canh luôn ở đây.
@@ -3934,6 +3994,9 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
             elif pending and found in USERNAME_ERRORS:
                 state["check_name"] = pending
                 name_taken(delay=0, wait=0, err=found)
+                ok = False
+            elif in_settings and found in SETTINGS_ERRORS:
+                state["settings_error"] = found
                 ok = False
             else:
                 ok = bool(found)
@@ -4187,6 +4250,22 @@ def run_steps(steps, timeout=30, mode="foreground", log=print, dry_run=False,
                 log("Đăng nhập web không thành công: làm lại từ bước mở web.")
                 save_debug(capture_window(_target_window(state)), "login-failed", log)
                 state["fail_at"] = state["url_step"]
+        if not ok and in_settings:
+            # Trang Settings hiện băng đỏ "An unknown error occurred." -> không có nút Log Out of
+            # All: tắt hẳn Roblox, mở lại (vẫn đăng nhập như lúc vừa tạo xong), tắt popup rồi làm
+            # lại từ bước vào Settings.
+            err = state.pop("settings_error", None) or settings_error_on_screen(state)
+            if err:
+                n = state.get("settings_restarts", 0) + 1
+                state["settings_restarts"] = n
+                if n <= SETTINGS_RESTARTS:
+                    log(f"⚠ Trang Settings báo lỗi '{err}': tắt Roblox, mở lại rồi làm lại từ "
+                        f"bước {settings_at + 1} (lần {n}/{SETTINGS_RESTARTS}).")
+                    if restart_to_home(timeout, log, state):
+                        state["goto"] = settings_at
+                        continue
+                else:
+                    log(f"Đã mở lại Roblox {SETTINGS_RESTARTS} lần mà trang Settings vẫn báo lỗi.")
         if not ok:
             info["failed_step"] = state.pop("fail_at", i)
             break
